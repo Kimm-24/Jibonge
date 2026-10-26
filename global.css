@@ -1,0 +1,50 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "tailwindcss/utilities.css";
+
+@import "nativewind/theme";
+
+@layer theme {
+  @theme {
+    /* Colors */
+    --color-background: #fff8f0;
+    --color-surface: #ffffff;
+    --color-bubble-received: #f5e6d8;
+
+    --color-primary: #d2432e;
+    --color-on-primary: #ffffff;
+    --color-highlight: #ffc857;
+    --color-on-highlight: #3b2a25;
+
+    --color-ink: #3b2a25;
+    --color-ink-muted: #836863;
+
+    --color-online: #4caf7d;
+    --color-error: #c8372d;
+    --color-line: #ebdccd;
+
+    --color-avatar-peach: #f6c5a5;
+    --color-avatar-butter: #f5d98b;
+    --color-avatar-mint: #b8dcc8;
+    --color-avatar-lavender: #c9bce3;
+
+    /* Fonts */
+    --font-nunito-regular: "Nunito_400Regular";
+    --font-nunito-semibold: "Nunito_600SemiBold";
+    --font-nunito-bold: "Nunito_700Bold";
+
+    /* Type scale */
+    --text-title: 28px;
+    --text-heading: 20px;
+    --text-body: 16px;
+    --text-label: 16px;
+    --text-caption: 13px;
+
+    /* Radius */
+    --radius-bubble: 18px;
+    --radius-bubble-tail: 6px;
+    --radius-card: 16px;
+    --radius-button: 12px;
+    --radius-sheet: 24px;
+  }
+}
