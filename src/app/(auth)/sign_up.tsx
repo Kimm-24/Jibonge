@@ -1,19 +1,105 @@
 import AuthLayout from "@/components/auth_layout";
 import Button from "@/components/button";
 import FormField from "@/components/form_field";
-import { Link } from "expo-router";
+import { supabase } from "@/lib/supabase";
+import { Link, useRouter } from "expo-router";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
+const USERNAME_PATTERN = /^[a-z0-9_]{3,20}$/;
+const USERNAME_TAKEN = "That username is taken. Try another?";
+
 const SignUp = () => {
+  const router = useRouter();
+
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [usernameError, setUsernameError] = useState("");
 
-  const handleSignUp = () => {
-    // temporary: fake a taken username to check the error layout
-    setUsernameError("That username is taken. Try another?");
+  const [usernameError, setUsernameError] = useState("");
+  const [emailError, setEmailError] = useState("");
+  const [passwordError, setPasswordError] = useState("");
+  const [formError, setFormError] = useState("");
+
+  const [loading, setLoading] = useState(false);
+
+  const handleSignUp = async () => {
+    if (loading) return; // blocks double taps
+
+    // 1. Normalize
+    const cleanUsername = username.trim().toLowerCase();
+    const cleanEmail = email.trim();
+
+    // reset old errors
+    setUsernameError("");
+    setEmailError("");
+    setPasswordError("");
+    setFormError("");
+
+    // 2. Validate locally
+    let hasError = false;
+    if (!USERNAME_PATTERN.test(cleanUsername)) {
+      setUsernameError("Use 3–20 letters, numbers or underscores.");
+      hasError = true;
+    }
+    if (!cleanEmail) {
+      setEmailError("Enter your email.");
+      hasError = true;
+    }
+    if (password.length < 6) {
+      setPasswordError("Password must be at least 6 characters.");
+      hasError = true;
+    }
+    if (hasError) return;
+
+    setLoading(true);
+    try {
+      // 3. Check the username is free
+      const { data: available, error: rpcError } = await supabase.rpc(
+        "is_username_available",
+        { check_username: cleanUsername },
+      );
+
+      if (rpcError) {
+        console.log("RPC error:", rpcError);
+        setFormError("Something went wrong. Please try again.");
+        return;
+      }
+      if (!available) {
+        setUsernameError(USERNAME_TAKEN);
+        return;
+      }
+
+      // 4. Create the account (username goes to the trigger via options.data)
+      const { error } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password,
+        options: { data: { username: cleanUsername } },
+      });
+
+      // 5. Handle the result
+      if (error) {
+        console.log("SignUp error:", error.code, error.message);
+        if (error.code === "user_already_exists") {
+          setEmailError("An account with this email already exists.");
+        } else if (error.code === "weak_password") {
+          setPasswordError("Choose a stronger password.");
+        } else if (error.message.includes("Database error saving new user")) {
+          // two people grabbed the same username at the same instant
+          setUsernameError(USERNAME_TAKEN);
+        } else {
+          setFormError("Something went wrong. Please try again.");
+        }
+        return;
+      }
+
+      router.replace("/inbox");
+    } catch (e) {
+      console.log("Unexpected error:", e);
+      setFormError("Network error. Check your connection and try again.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -37,6 +123,8 @@ const SignUp = () => {
         onChangeText={setEmail}
         keyboardType="email-address"
         autoCapitalize="none"
+        error={emailError}
+        onFocus={() => setEmailError("")}
       />
       <View className="h-3" />
       <FormField
@@ -44,7 +132,15 @@ const SignUp = () => {
         value={password}
         onChangeText={setPassword}
         secureTextEntry
+        error={passwordError}
+        onFocus={() => setPasswordError("")}
       />
+
+      {formError ? (
+        <Text className="mt-3 font-nunito-regular text-body text-red-600">
+          {formError}
+        </Text>
+      ) : null}
 
       <View className="h-6" />
       <Button title="Create account" onPress={handleSignUp} />
