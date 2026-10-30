@@ -1,18 +1,69 @@
 import AuthLayout from "@/components/auth_layout";
 import Button from "@/components/button";
 import FormField from "@/components/form_field";
-import { Link } from "expo-router";
+import { supabase } from "@/lib/supabase";
+import { Link, useRouter } from "expo-router";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
+const BAD_CREDENTIALS = "Email or password is incorrect. Please try again.";
+
 const LogIn = () => {
+  const router = useRouter();
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
 
-  const handleLogIn = () => {
-    // temporary: fake a failed login to check the error styling
-    setError("Email or password is incorrect. Please try again.");
+  const [emailError, setEmailError] = useState("");
+  const [passwordError, setPasswordError] = useState("");
+  const [formError, setFormError] = useState("");
+
+  const [loading, setLoading] = useState(false);
+
+  const handleLogIn = async () => {
+    if (loading) return; // blocks double taps
+
+    const cleanEmail = email.trim();
+
+    setEmailError("");
+    setPasswordError("");
+    setFormError("");
+
+    // Local checks
+    let hasError = false;
+    if (!cleanEmail) {
+      setEmailError("Enter your email.");
+      hasError = true;
+    }
+    if (!password) {
+      setPasswordError("Enter your password.");
+      hasError = true;
+    }
+    if (hasError) return;
+
+    setLoading(true);
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password,
+      });
+
+      if (error) {
+        if (error.code === "invalid_credentials") {
+          // Deliberately vague: doesn't say which one was wrong
+          setPasswordError(BAD_CREDENTIALS);
+        } else {
+          setFormError("Something went wrong. Please try again.");
+        }
+        return;
+      }
+
+      router.replace("/inbox");
+    } catch {
+      setFormError("Network error. Check your connection and try again.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -23,6 +74,8 @@ const LogIn = () => {
         onChangeText={setEmail}
         keyboardType="email-address"
         autoCapitalize="none"
+        error={emailError}
+        onFocus={() => setEmailError("")}
       />
       <View className="h-3" />
       <FormField
@@ -30,9 +83,15 @@ const LogIn = () => {
         value={password}
         onChangeText={setPassword}
         secureTextEntry
-        error={error}
-        onFocus={() => setError("")}
+        error={passwordError}
+        onFocus={() => setPasswordError("")}
       />
+
+      {formError ? (
+        <Text className="mt-3 font-nunito-regular text-body text-red-600">
+          {formError}
+        </Text>
+      ) : null}
 
       <View className="h-6" />
       <Button title="Log in" onPress={handleLogIn} />
