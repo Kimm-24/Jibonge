@@ -2,15 +2,13 @@ import AuthLayout from "@/components/auth_layout";
 import Button from "@/components/button";
 import FormField from "@/components/form_field";
 import { supabase } from "@/lib/supabase";
-import { Link, useRouter } from "expo-router";
+import { Link } from "expo-router";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
 const BAD_CREDENTIALS = "Email or password is incorrect. Please try again.";
 
 const LogIn = () => {
-  const router = useRouter();
-
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
@@ -58,7 +56,8 @@ const LogIn = () => {
         return;
       }
 
-      router.replace("/inbox");
+      // No redirect needed: the root layout's Stack.Protected moves the user
+      // into the app as soon as the session exists.
     } catch {
       setFormError("Network error. Check your connection and try again.");
     } finally {
@@ -88,7 +87,7 @@ const LogIn = () => {
       />
 
       {formError ? (
-        <Text className="mt-3 font-nunito-regular text-body text-red-600">
+        <Text className="mt-3 font-nunito-regular text-body text-error">
           {formError}
         </Text>
       ) : null}

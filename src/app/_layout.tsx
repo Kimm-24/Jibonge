@@ -53,8 +53,9 @@ const RootLayout = () => {
       </Stack.Protected>
 
       <Stack.Protected guard={!!session}>
-        <Stack.Screen name="inbox" />
+        <Stack.Screen name="(tabs)" />
         <Stack.Screen name="new_chat" />
+        <Stack.Screen name="chat/[id]" />
       </Stack.Protected>
     </Stack>
   );

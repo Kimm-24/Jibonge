@@ -2,7 +2,7 @@ import AuthLayout from "@/components/auth_layout";
 import Button from "@/components/button";
 import FormField from "@/components/form_field";
 import { supabase } from "@/lib/supabase";
-import { Link, useRouter } from "expo-router";
+import { Link } from "expo-router";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
@@ -10,8 +10,6 @@ const USERNAME_PATTERN = /^[a-z0-9_]{3,20}$/;
 const USERNAME_TAKEN = "That username is taken. Try another?";
 
 const SignUp = () => {
-  const router = useRouter();
-
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -93,7 +91,8 @@ const SignUp = () => {
         return;
       }
 
-      router.replace("/inbox");
+      // No redirect needed: the root layout's Stack.Protected moves the user
+      // into the app as soon as the session exists.
     } catch (e) {
       console.log("Unexpected error:", e);
       setFormError("Network error. Check your connection and try again.");
@@ -137,7 +136,7 @@ const SignUp = () => {
       />
 
       {formError ? (
-        <Text className="mt-3 font-nunito-regular text-body text-red-600">
+        <Text className="mt-3 font-nunito-regular text-body text-error">
           {formError}
         </Text>
       ) : null}
