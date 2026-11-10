@@ -59,7 +59,7 @@ Create a `.env` file in the project root (it is git-ignored) with your Supabase 
 
 ```
 EXPO_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-EXPO_PUBLIC_SUPABASE_KEY=your-publishable-key
+EXPO_PUBLIC_SUPABASE_ANON_KEY=your-publishable-key
 ```
 
 Use the publishable (anon) key only. Never put a secret or service-role key in the app.
