@@ -140,6 +140,47 @@ const ChatScreen = () => {
     load();
   }, [load]);
 
+  // Realtime: new messages in this conversation (RLS still applies).
+  // Dedupe by id: our own sends also arrive here, and Day 3's refetch can overlap.
+  useEffect(() => {
+    if (!conversationId) return;
+
+    const channel = supabase
+      .channel(`chat:${conversationId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "messages",
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        (payload) => {
+          const row = payload.new as Msg;
+          const incoming: Msg = {
+            id: row.id,
+            sender_id: row.sender_id,
+            body: row.body,
+            created_at: row.created_at,
+            read_at: row.read_at,
+          };
+
+          setMessages((prev) =>
+            prev.some((m) => m.id === incoming.id)
+              ? prev.map((m) => (m.id === incoming.id ? incoming : m))
+              : [incoming, ...prev],
+          );
+        },
+      )
+      .subscribe((status) => {
+        if (__DEV__) console.log("chat realtime:", status);
+      });
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [conversationId]);
+
   // Track the keyboard so the composer doesn't double-count the bottom safe area
   useEffect(() => {
     const showEvent =
@@ -350,8 +391,8 @@ const ChatScreen = () => {
               disabled={!canSend}
               accessibilityRole="button"
               accessibilityLabel="Send message"
-              className={`h-10 w-10 items-center justify-center rounded-full bg-primary ${
-                canSend ? "active:opacity-80" : "opacity-40"
+              className={`h-10 w-10 items-center justify-center rounded-full bg-primary active:opacity-80 ${
+                canSend ? "" : "opacity-40"
               }`}
             >
               <Ionicons name="arrow-up" size={22} color="#ffffff" />
