@@ -8,6 +8,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
   FlatList,
   Keyboard,
   KeyboardAvoidingView,
@@ -50,6 +51,22 @@ const formatTime = (iso: string) =>
     minute: "2-digit",
     hour12: false,
   });
+
+// Newest first, matching the load query (created_at desc, then id desc)
+const byNewest = (a: Msg, b: Msg) => {
+  const diff = Date.parse(b.created_at) - Date.parse(a.created_at);
+  if (diff !== 0) return diff;
+  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+};
+
+// Combine what's on screen with rows from the server, de-duplicated by id.
+// Server rows win (fresh read_at, real timestamp). Local-only messages are kept:
+// pending sends, and anything that arrived over Realtime during a fetch.
+const mergeMessages = (local: Msg[], server: Msg[]) => {
+  const serverIds = new Set(server.map((m) => m.id));
+  const extras = local.filter((m) => !serverIds.has(m.id));
+  return [...server, ...extras].sort(byNewest);
+};
 
 const ChatScreen = () => {
   const params = useLocalSearchParams<{ id: string }>();
@@ -128,7 +145,10 @@ const ChatScreen = () => {
       }
 
       setOther(profileRes.data as Person);
-      setMessages((messagesRes.data ?? []) as Msg[]);
+      // Merge, don't overwrite: a message may have arrived over Realtime meanwhile
+      setMessages((prev) =>
+        mergeMessages(prev, (messagesRes.data ?? []) as Msg[]),
+      );
     } catch {
       setError("Network error. Check your connection and try again.");
     } finally {
@@ -140,8 +160,36 @@ const ChatScreen = () => {
     load();
   }, [load]);
 
+  // Quiet catch-up: fetch the newest page and merge it in. No spinner.
+  // Diagnostic logging is on for now so we can see exactly what happens.
+  const syncLatest = useCallback(
+    async (reason: string) => {
+      if (!conversationId) return;
+
+      try {
+        const { data, error: syncError } = await supabase
+          .from("messages")
+          .select(MESSAGE_COLUMNS)
+          .eq("conversation_id", conversationId)
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: false })
+          .limit(PAGE_SIZE);
+
+        if (syncError || !data) {
+          if (__DEV__)
+            console.log("chat sync failed:", reason, syncError?.message);
+          return;
+        }
+        setMessages((prev) => mergeMessages(prev, data as Msg[]));
+      } catch (e) {
+        if (__DEV__) console.log("chat sync threw:", reason, String(e));
+      }
+    },
+    [conversationId],
+  );
+
   // Realtime: new messages in this conversation (RLS still applies).
-  // Dedupe by id: our own sends also arrive here, and Day 3's refetch can overlap.
+  // Realtime doesn't replay what we missed, so every (re)connect triggers a sync.
   useEffect(() => {
     if (!conversationId) return;
 
@@ -164,22 +212,26 @@ const ChatScreen = () => {
             created_at: row.created_at,
             read_at: row.read_at,
           };
-
-          setMessages((prev) =>
-            prev.some((m) => m.id === incoming.id)
-              ? prev.map((m) => (m.id === incoming.id ? incoming : m))
-              : [incoming, ...prev],
-          );
+          setMessages((prev) => mergeMessages(prev, [incoming]));
         },
       )
       .subscribe((status) => {
         if (__DEV__) console.log("chat realtime:", status);
+        if (status === "SUBSCRIBED") syncLatest("subscribed");
       });
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [conversationId]);
+  }, [conversationId, syncLatest]);
+
+  // Returning to the foreground (or the browser tab becoming visible)
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") syncLatest("foreground");
+    });
+    return () => sub.remove();
+  }, [syncLatest]);
 
   // Track the keyboard so the composer doesn't double-count the bottom safe area
   useEffect(() => {
