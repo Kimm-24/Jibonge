@@ -2,6 +2,7 @@
 import Avatar from "@/components/avatar";
 import Button from "@/components/button";
 import MessageBubble from "@/components/message_bubble";
+import { sameMinute } from "@/lib/format_time";
 import { supabase } from "@/lib/supabase";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -76,6 +77,10 @@ const ChatScreen = () => {
   const insets = useSafeAreaInsets();
   const listRef = useRef<FlatList<Msg>>(null);
 
+  // Refs so Realtime and AppState callbacks always see the current values
+  const myIdRef = useRef<string | null>(null);
+  const readyRef = useRef(false); // true only while the chat itself is on screen
+
   const [myId, setMyId] = useState<string | null>(null);
   const [other, setOther] = useState<Person | null>(null);
   // Newest first: the list is rendered inverted, so index 0 is the bottom of the screen
@@ -89,9 +94,31 @@ const ChatScreen = () => {
   const [inputFocused, setInputFocused] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
 
+  // Mark the other person's messages as read. Only while the app is in the
+  // foreground and the chat is actually showing. The server only ever touches
+  // messages we didn't send, and returns 0 when there is nothing to do.
+  const markRead = useCallback(async () => {
+    if (!conversationId) return;
+    if (!readyRef.current) return;
+    if (AppState.currentState !== "active") return;
+
+    try {
+      const { error: readError } = await supabase.rpc(
+        "mark_conversation_read",
+        { p_conversation_id: conversationId },
+      );
+      if (readError && __DEV__) {
+        console.log("mark read failed:", readError.message);
+      }
+    } catch (e) {
+      if (__DEV__) console.log("mark read threw:", String(e));
+    }
+  }, [conversationId]);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
+    readyRef.current = false;
 
     try {
       const { data: sessionData } = await supabase.auth.getSession();
@@ -100,6 +127,7 @@ const ChatScreen = () => {
         setError("Couldn't open this chat.");
         return;
       }
+      myIdRef.current = uid;
       setMyId(uid);
 
       // RLS only returns conversations you belong to
@@ -149,19 +177,23 @@ const ChatScreen = () => {
       setMessages((prev) =>
         mergeMessages(prev, (messagesRes.data ?? []) as Msg[]),
       );
+
+      // The chat is on screen now: clear its unread badge
+      readyRef.current = true;
+      markRead();
     } catch {
       setError("Network error. Check your connection and try again.");
     } finally {
       setLoading(false);
     }
-  }, [conversationId]);
+  }, [conversationId, markRead]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  // Quiet catch-up: fetch the newest page and merge it in. No spinner.
-  // Diagnostic logging is on for now so we can see exactly what happens.
+  // Quiet catch-up: fetch the newest page and merge it in. No spinner, and
+  // failures are only logged because the next trigger will try again.
   const syncLatest = useCallback(
     async (reason: string) => {
       if (!conversationId) return;
@@ -180,12 +212,19 @@ const ChatScreen = () => {
             console.log("chat sync failed:", reason, syncError?.message);
           return;
         }
-        setMessages((prev) => mergeMessages(prev, data as Msg[]));
+        const rows = data as Msg[];
+        setMessages((prev) => mergeMessages(prev, rows));
+
+        // Caught up on something the other person sent: mark it read
+        const me = myIdRef.current;
+        if (rows.some((m) => m.sender_id !== me && m.read_at === null)) {
+          markRead();
+        }
       } catch (e) {
         if (__DEV__) console.log("chat sync threw:", reason, String(e));
       }
     },
-    [conversationId],
+    [conversationId, markRead],
   );
 
   // Realtime: new messages in this conversation (RLS still applies).
@@ -213,6 +252,9 @@ const ChatScreen = () => {
             read_at: row.read_at,
           };
           setMessages((prev) => mergeMessages(prev, [incoming]));
+
+          // Someone else's message arrived while we're looking at the chat
+          if (incoming.sender_id !== myIdRef.current) markRead();
         },
       )
       .subscribe((status) => {
@@ -223,7 +265,7 @@ const ChatScreen = () => {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [conversationId, syncLatest]);
+  }, [conversationId, syncLatest, markRead]);
 
   // Returning to the foreground (or the browser tab becoming visible)
   useEffect(() => {
@@ -398,8 +440,16 @@ const ChatScreen = () => {
                   mine={item.sender_id === myId}
                   time={formatTime(item.created_at)}
                   pending={item.pending}
-                  firstInRun={!older || older.sender_id !== item.sender_id}
-                  lastInRun={!newer || newer.sender_id !== item.sender_id}
+                  firstInRun={
+                    !older ||
+                    older.sender_id !== item.sender_id ||
+                    !sameMinute(older.created_at, item.created_at)
+                  }
+                  lastInRun={
+                    !newer ||
+                    newer.sender_id !== item.sender_id ||
+                    !sameMinute(newer.created_at, item.created_at)
+                  }
                 />
               );
             }}
