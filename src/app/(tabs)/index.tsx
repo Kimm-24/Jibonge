@@ -1,12 +1,65 @@
-// src/app/(tabs)/index.tsx  (placeholder Inbox with the "+" button; real list comes in Week 2)
+// src/app/(tabs)/index.tsx
+import Button from "@/components/button";
+import InboxRow, { type InboxItem } from "@/components/inbox_row";
+import { supabase } from "@/lib/supabase";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
-import { Pressable, Text, View } from "react-native";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useCallback, useState } from "react";
+import {
+  ActivityIndicator,
+  FlatList,
+  Pressable,
+  RefreshControl,
+  Text,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const Inbox = () => {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+
+  const [items, setItems] = useState<InboxItem[]>([]);
+  const [loading, setLoading] = useState(true); // first load only
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+
+  // Returns nothing; sets items or error. Rows already on screen are kept on failure.
+  const fetchInbox = useCallback(async () => {
+    try {
+      const { data, error: rpcError } = await supabase.rpc("get_inbox");
+      if (rpcError) {
+        setError("Couldn't load your chats. Check your connection.");
+        return;
+      }
+      setItems((data ?? []) as InboxItem[]);
+      setError("");
+    } catch {
+      setError("Network error. Check your connection.");
+    }
+  }, []);
+
+  // Refetch whenever the Inbox comes into focus (e.g. back from a chat)
+  useFocusEffect(
+    useCallback(() => {
+      fetchInbox().finally(() => setLoading(false));
+    }, [fetchInbox]),
+  );
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await fetchInbox();
+    setRefreshing(false);
+  };
+
+  const retry = async () => {
+    setLoading(true);
+    await fetchInbox();
+    setLoading(false);
+  };
+
+  const openChat = (id: string) =>
+    router.push({ pathname: "/chat/[id]", params: { id } });
 
   return (
     <View
@@ -25,14 +78,63 @@ const Inbox = () => {
         </Pressable>
       </View>
 
-      <View className="flex-1 items-center justify-center pb-16">
-        <Text className="font-nunito-bold text-heading text-ink">
-          No chats yet
-        </Text>
-        <Text className="mt-1 font-nunito-regular text-body text-ink-muted">
-          Tap + to start one.
-        </Text>
-      </View>
+      {loading ? (
+        <View className="flex-1 items-center justify-center pb-16">
+          <ActivityIndicator color="#d2432e" />
+        </View>
+      ) : error && items.length === 0 ? (
+        <View className="flex-1 items-center justify-center px-4 pb-16">
+          <Text className="mb-6 text-center font-nunito-regular text-body text-ink">
+            {error}
+          </Text>
+          <Button title="Try again" onPress={retry} />
+        </View>
+      ) : (
+        <>
+          {error ? (
+            <Text className="pb-2 font-nunito-regular text-caption text-error">
+              {error}
+            </Text>
+          ) : null}
+
+          <View className="mb-3 flex-1 overflow-hidden rounded-card bg-surface">
+            <FlatList
+              data={items}
+              keyExtractor={(item) => item.conversation_id}
+              renderItem={({ item }) => (
+                <InboxRow
+                  item={item}
+                  onPress={() => openChat(item.conversation_id)}
+                />
+              )}
+              ItemSeparatorComponent={() => (
+                <View className="ml-[76px] h-px bg-line" />
+              )}
+              refreshControl={
+                <RefreshControl
+                  refreshing={refreshing}
+                  onRefresh={onRefresh}
+                  tintColor="#d2432e"
+                  colors={["#d2432e"]}
+                />
+              }
+              contentContainerStyle={
+                items.length === 0 ? { flexGrow: 1 } : undefined
+              }
+              ListEmptyComponent={
+                <View className="flex-1 items-center justify-center px-6 py-16">
+                  <Text className="font-nunito-bold text-heading text-ink">
+                    No chats yet
+                  </Text>
+                  <Text className="mt-1 text-center font-nunito-regular text-body text-ink-muted">
+                    Tap + to start one.
+                  </Text>
+                </View>
+              }
+            />
+          </View>
+        </>
+      )}
     </View>
   );
 };
