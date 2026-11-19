@@ -4,9 +4,10 @@ import InboxRow, { type InboxItem } from "@/components/inbox_row";
 import { supabase } from "@/lib/supabase";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
   FlatList,
   Pressable,
   RefreshControl,
@@ -15,16 +16,19 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+const REFETCH_DELAY_MS = 300; // collapses a burst of events into one refetch
+
 const Inbox = () => {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const refetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [items, setItems] = useState<InboxItem[]>([]);
   const [loading, setLoading] = useState(true); // first load only
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
 
-  // Returns nothing; sets items or error. Rows already on screen are kept on failure.
+  // Sets items or error. Rows already on screen are kept on failure.
   const fetchInbox = useCallback(async () => {
     try {
       const { data, error: rpcError } = await supabase.rpc("get_inbox");
@@ -39,11 +43,44 @@ const Inbox = () => {
     }
   }, []);
 
-  // Refetch whenever the Inbox comes into focus (e.g. back from a chat)
+  // Many events can arrive together; refetch once, shortly after the last one
+  const scheduleRefetch = useCallback(() => {
+    if (refetchTimer.current) clearTimeout(refetchTimer.current);
+    refetchTimer.current = setTimeout(() => {
+      fetchInbox();
+    }, REFETCH_DELAY_MS);
+  }, [fetchInbox]);
+
+  // While the Inbox is focused: load, listen for message changes, and catch up
+  // when the app returns to the foreground. Everything is undone on blur, so
+  // nothing runs underneath an open chat.
   useFocusEffect(
     useCallback(() => {
       fetchInbox().finally(() => setLoading(false));
-    }, [fetchInbox]),
+
+      const channel = supabase
+        .channel("inbox")
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "messages" },
+          () => scheduleRefetch(),
+        )
+        .subscribe((status) => {
+          if (__DEV__) console.log("inbox realtime:", status);
+          // Realtime doesn't replay missed events, so catch up on every connect
+          if (status === "SUBSCRIBED") scheduleRefetch();
+        });
+
+      const appSub = AppState.addEventListener("change", (state) => {
+        if (state === "active") scheduleRefetch();
+      });
+
+      return () => {
+        if (refetchTimer.current) clearTimeout(refetchTimer.current);
+        supabase.removeChannel(channel);
+        appSub.remove();
+      };
+    }, [fetchInbox, scheduleRefetch]),
   );
 
   const onRefresh = async () => {
