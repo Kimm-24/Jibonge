@@ -1,4 +1,3 @@
-// src/app/chat/[id].tsx
 import Avatar from "@/components/avatar";
 import Button from "@/components/button";
 import MessageBubble from "@/components/message_bubble";
@@ -27,7 +26,7 @@ type Msg = {
   body: string;
   created_at: string;
   read_at: string | null;
-  pending?: boolean; // local only: shown while the insert is in flight
+  status?: "sending" | "failed"; // local only: absent once the message is saved
 };
 
 type Person = {
@@ -36,10 +35,11 @@ type Person = {
   display_name: string | null;
 };
 
-const PAGE_SIZE = 50; // Week 3 adds "load older" on top of this
+const PAGE_SIZE = 50; // Week 3 Day 4 adds "load older" on top of this
 const MESSAGE_COLUMNS = "id, sender_id, body, created_at, read_at";
 
-// Client-generated id so a failed send can be retried safely in Week 3
+// Client-generated id so a failed send can be retried safely: the same id is
+// reused on retry, so the database can only ever hold the message once
 const makeId = () =>
   "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
     const r = (Math.random() * 16) | 0;
@@ -61,8 +61,9 @@ const byNewest = (a: Msg, b: Msg) => {
 };
 
 // Combine what's on screen with rows from the server, de-duplicated by id.
-// Server rows win (fresh read_at, real timestamp). Local-only messages are kept:
-// pending sends, and anything that arrived over Realtime during a fetch.
+// Server rows win (fresh read_at, real timestamp, no local status). Local-only
+// messages are kept: sending or failed messages, and anything that arrived
+// over Realtime during a fetch.
 const mergeMessages = (local: Msg[], server: Msg[]) => {
   const serverIds = new Set(server.map((m) => m.id));
   const extras = local.filter((m) => !serverIds.has(m.id));
@@ -80,9 +81,11 @@ const ChatScreen = () => {
   // Refs so Realtime and AppState callbacks always see the current values
   const myIdRef = useRef<string | null>(null);
   const readyRef = useRef(false); // true only while the chat itself is on screen
+  const inFlightRef = useRef<Set<string>>(new Set()); // ids being sent right now
 
   const [myId, setMyId] = useState<string | null>(null);
   const [other, setOther] = useState<Person | null>(null);
+
   // Newest first: the list is rendered inverted, so index 0 is the bottom of the screen
   const [messages, setMessages] = useState<Msg[]>([]);
 
@@ -90,7 +93,6 @@ const ChatScreen = () => {
   const [error, setError] = useState("");
 
   const [text, setText] = useState("");
-  const [sendError, setSendError] = useState("");
   const [inputFocused, setInputFocused] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
 
@@ -107,6 +109,7 @@ const ChatScreen = () => {
         "mark_conversation_read",
         { p_conversation_id: conversationId },
       );
+
       if (readError && __DEV__) {
         console.log("mark read failed:", readError.message);
       }
@@ -123,10 +126,12 @@ const ChatScreen = () => {
     try {
       const { data: sessionData } = await supabase.auth.getSession();
       const uid = sessionData.session?.user.id;
+
       if (!uid || !conversationId) {
         setError("Couldn't open this chat.");
         return;
       }
+
       myIdRef.current = uid;
       setMyId(uid);
 
@@ -143,6 +148,7 @@ const ChatScreen = () => {
         );
         return;
       }
+
       if (!convo) {
         setError("This chat doesn't exist or you don't have access to it.");
         return;
@@ -156,6 +162,7 @@ const ChatScreen = () => {
           .select("id, username, display_name")
           .eq("id", otherId)
           .maybeSingle(),
+
         supabase
           .from("messages")
           .select(MESSAGE_COLUMNS)
@@ -173,6 +180,7 @@ const ChatScreen = () => {
       }
 
       setOther(profileRes.data as Person);
+
       // Merge, don't overwrite: a message may have arrived over Realtime meanwhile
       setMessages((prev) =>
         mergeMessages(prev, (messagesRes.data ?? []) as Msg[]),
@@ -208,15 +216,18 @@ const ChatScreen = () => {
           .limit(PAGE_SIZE);
 
         if (syncError || !data) {
-          if (__DEV__)
+          if (__DEV__) {
             console.log("chat sync failed:", reason, syncError?.message);
+          }
           return;
         }
+
         const rows = data as Msg[];
         setMessages((prev) => mergeMessages(prev, rows));
 
         // Caught up on something the other person sent: mark it read
         const me = myIdRef.current;
+
         if (rows.some((m) => m.sender_id !== me && m.read_at === null)) {
           markRead();
         }
@@ -244,6 +255,7 @@ const ChatScreen = () => {
         },
         (payload) => {
           const row = payload.new as Msg;
+
           const incoming: Msg = {
             id: row.id,
             sender_id: row.sender_id,
@@ -251,6 +263,7 @@ const ChatScreen = () => {
             created_at: row.created_at,
             read_at: row.read_at,
           };
+
           setMessages((prev) => mergeMessages(prev, [incoming]));
 
           // Someone else's message arrived while we're looking at the chat
@@ -272,6 +285,7 @@ const ChatScreen = () => {
     const sub = AppState.addEventListener("change", (state) => {
       if (state === "active") syncLatest("foreground");
     });
+
     return () => sub.remove();
   }, [syncLatest]);
 
@@ -279,39 +293,52 @@ const ChatScreen = () => {
   useEffect(() => {
     const showEvent =
       Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+
     const hideEvent =
       Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+
     const show = Keyboard.addListener(showEvent, () =>
       setKeyboardVisible(true),
     );
+
     const hide = Keyboard.addListener(hideEvent, () =>
       setKeyboardVisible(false),
     );
+
     return () => {
       show.remove();
       hide.remove();
     };
   }, []);
 
-  const handleSend = async () => {
-    const body = text.trim();
-    if (!body || !myId || !conversationId) return;
+  // ---------- Sending ----------
 
-    const messageId = makeId();
-    const optimistic: Msg = {
-      id: messageId,
-      sender_id: myId,
-      body,
-      created_at: new Date().toISOString(),
-      read_at: null,
-      pending: true,
-    };
+  // Mark a message failed, but only if it is still waiting on its send. If the
+  // saved row already arrived (Realtime or sync), it has no status and is left alone.
+  const markFailed = (messageId: string) =>
+    setMessages((prev) =>
+      prev.map(
+        (m): Msg =>
+          m.id === messageId && m.status === "sending"
+            ? { ...m, status: "failed" }
+            : m,
+      ),
+    );
 
-    // Show it immediately, clear the input
-    setText("");
-    setSendError("");
-    setMessages((prev) => [optimistic, ...prev]);
-    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+  // Swap a local copy for the saved row. Skipped if the saved row is already
+  // on screen, so a fresher read_at is never overwritten.
+  const replaceMessage = (messageId: string, saved: Msg) =>
+    setMessages((prev) =>
+      prev.map((m) => (m.id === messageId && m.status ? saved : m)),
+    );
+
+  // The only code that writes a message. First sends and retries both use it,
+  // always with the same id.
+  const attemptSend = async (messageId: string, body: string) => {
+    if (!myId || !conversationId) return;
+    if (inFlightRef.current.has(messageId)) return;
+
+    inFlightRef.current.add(messageId);
 
     try {
       const { data, error: insertError } = await supabase
@@ -325,21 +352,96 @@ const ChatScreen = () => {
         .select(MESSAGE_COLUMNS)
         .single();
 
-      if (insertError || !data)
-        throw insertError ?? new Error("No data returned");
+      if (!insertError && data) {
+        replaceMessage(messageId, data as Msg);
+        return;
+      }
 
-      // Swap the optimistic copy for the saved row (real timestamp, same id)
-      setMessages((prev) =>
-        prev.map((m) => (m.id === messageId ? (data as Msg) : m)),
-      );
-    } catch {
-      // Simple handling for today; Week 3 adds a proper "failed, tap to retry" bubble
-      setMessages((prev) => prev.filter((m) => m.id !== messageId));
-      setText((current) => current || body);
-      setSendError(
-        "Couldn't send your message. Check your connection and try again.",
-      );
+      if (__DEV__) {
+        console.log("send failed:", insertError?.code, insertError?.message);
+      }
+
+      // 23505 = this id already exists, so an earlier attempt reached the
+      // database and only its response was lost. Confirm the row really is ours
+      // (same id, conversation, sender and body) before counting it as sent.
+      if (insertError?.code === "23505") {
+        const { data: existing, error: lookupError } = await supabase
+          .from("messages")
+          .select(MESSAGE_COLUMNS)
+          .eq("id", messageId)
+          .eq("conversation_id", conversationId)
+          .eq("sender_id", myId)
+          .maybeSingle();
+
+        if (lookupError) {
+          // Couldn't check (probably the network). Stay failed; a retry repeats the check.
+          if (__DEV__) {
+            console.log("send recovery lookup failed:", lookupError.message);
+          }
+        } else if (existing && (existing as Msg).body === body) {
+          replaceMessage(messageId, existing as Msg);
+          return;
+        } else if (__DEV__) {
+          console.log("send recovery: no matching row for", messageId);
+        }
+      }
+
+      markFailed(messageId);
+    } catch (e) {
+      if (__DEV__) console.log("send threw:", String(e));
+      markFailed(messageId);
+    } finally {
+      inFlightRef.current.delete(messageId);
     }
+  };
+
+  const handleSend = () => {
+    const body = text.trim();
+
+    if (!body || !myId || !conversationId) return;
+
+    const messageId = makeId();
+
+    const optimistic: Msg = {
+      id: messageId,
+      sender_id: myId,
+      body,
+      created_at: new Date().toISOString(),
+      read_at: null,
+      status: "sending",
+    };
+
+    // Show it immediately, clear the input
+    setText("");
+    setMessages((prev) => [optimistic, ...prev]);
+
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+
+    attemptSend(messageId, body);
+  };
+
+  const retrySend = (messageId: string) => {
+    if (inFlightRef.current.has(messageId)) return; // already being sent
+
+    const failedMsg = messages.find((m) => m.id === messageId);
+
+    if (!failedMsg || failedMsg.status !== "failed") return;
+
+    // Same id, fresh local time so it sits at the bottom right away.
+    // The status check runs against the latest state, so a saved row that
+    // arrived since the last render is never turned back into a "sending" one.
+    setMessages((prev) =>
+      prev.map(
+        (m): Msg =>
+          m.id === messageId && m.status === "failed"
+            ? { ...m, status: "sending", created_at: new Date().toISOString() }
+            : m,
+      ),
+    );
+
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+
+    attemptSend(messageId, failedMsg.body);
   };
 
   const canSend = text.trim().length > 0;
@@ -366,7 +468,9 @@ const ChatScreen = () => {
         <Text className="mb-6 text-center font-nunito-regular text-body text-ink">
           {error || "Something went wrong."}
         </Text>
+
         <Button title="Try again" onPress={load} />
+
         <Pressable
           onPress={() => router.back()}
           accessibilityRole="button"
@@ -394,7 +498,9 @@ const ChatScreen = () => {
         >
           <Ionicons name="chevron-back" size={26} color="#3b2a25" />
         </Pressable>
+
         <Avatar name={otherName} seed={other.id} size={40} />
+
         <View className="flex-1">
           <Text
             className="font-nunito-bold text-label text-ink"
@@ -402,6 +508,7 @@ const ChatScreen = () => {
           >
             {otherName}
           </Text>
+
           <Text
             className="font-nunito-regular text-caption text-ink-muted"
             numberOfLines={1}
@@ -418,6 +525,7 @@ const ChatScreen = () => {
             <Text className="font-nunito-bold text-heading text-ink">
               Say hi 👋
             </Text>
+
             <Text className="mt-1 text-center font-nunito-regular text-body text-ink-muted">
               Send the first message to {otherName}.
             </Text>
@@ -434,12 +542,14 @@ const ChatScreen = () => {
             renderItem={({ item, index }) => {
               const newer = messages[index - 1]; // shown below this one
               const older = messages[index + 1]; // shown above this one
+
               return (
                 <MessageBubble
                   body={item.body}
                   mine={item.sender_id === myId}
                   time={formatTime(item.created_at)}
-                  pending={item.pending}
+                  status={item.status}
+                  onRetry={() => retrySend(item.id)}
                   firstInRun={
                     !older ||
                     older.sender_id !== item.sender_id ||
@@ -456,13 +566,6 @@ const ChatScreen = () => {
           />
         )}
 
-        {/* Send error */}
-        {sendError ? (
-          <Text className="px-5 pb-2 font-nunito-regular text-caption text-error">
-            {sendError}
-          </Text>
-        ) : null}
-
         {/* Composer */}
         <View
           className="px-4 pt-2"
@@ -475,10 +578,7 @@ const ChatScreen = () => {
           >
             <TextInput
               value={text}
-              onChangeText={(value) => {
-                setText(value);
-                if (sendError) setSendError("");
-              }}
+              onChangeText={setText}
               onFocus={() => setInputFocused(true)}
               onBlur={() => setInputFocused(false)}
               placeholder="Message"
@@ -488,6 +588,7 @@ const ChatScreen = () => {
               textAlignVertical="center"
               className="max-h-[120px] flex-1 py-2 font-nunito-regular text-body text-ink"
             />
+
             <Pressable
               onPress={handleSend}
               disabled={!canSend}
