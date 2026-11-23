@@ -32,6 +32,13 @@ const NewChat = () => {
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
+  // Back if there is somewhere to go back to. After a browser reload on this
+  // URL there is no history, so go to the Inbox instead.
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/");
+  };
+
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Person[]>([]);
   const [loading, setLoading] = useState(false);
@@ -40,6 +47,8 @@ const NewChat = () => {
 
   // Lets us ignore a slow response that arrives after a newer search started
   const requestId = useRef(0);
+  // Ref, not state, so two taps in the same instant can't both pass the guard
+  const openingRef = useRef(false);
 
   const search = async (term: string) => {
     const id = ++requestId.current;
@@ -80,10 +89,13 @@ const NewChat = () => {
 
   // Debounce: search only after the user pauses typing
   useEffect(() => {
+    // Any change to the query invalidates a search still in flight, including
+    // one that started before the user kept typing. Its late response is ignored.
+    requestId.current++;
+
     const term = cleanQuery(query);
 
     if (!term) {
-      requestId.current++; // cancel anything in flight
       setResults([]);
       setError("");
       setLoading(false);
@@ -97,8 +109,11 @@ const NewChat = () => {
   }, [query]);
 
   const openChat = async (person: Person) => {
-    if (openingId) return; // blocks double taps
+    if (openingRef.current) return; // blocks double taps, even in the same instant
+    openingRef.current = true;
     setOpeningId(person.id);
+
+    let navigated = false;
 
     try {
       const { data, error: rpcError } = await supabase.rpc(
@@ -107,7 +122,10 @@ const NewChat = () => {
       );
 
       if (rpcError || !data) {
-        Alert.alert("Couldn't open chat", "Please try again.");
+        Alert.alert(
+          "Couldn't open chat",
+          "Something went wrong. Check your connection and try again.",
+        );
         return;
       }
 
@@ -116,10 +134,19 @@ const NewChat = () => {
         pathname: "/chat/[id]",
         params: { id: data as string },
       });
+      navigated = true;
     } catch {
-      Alert.alert("Couldn't open chat", "Check your connection and try again.");
+      Alert.alert(
+        "Couldn't open chat",
+        "Something went wrong. Check your connection and try again.",
+      );
     } finally {
-      setOpeningId(null);
+      // After a successful navigation this screen is on its way out but still
+      // visible during the transition, so it stays locked. Unlock only on failure.
+      if (!navigated) {
+        openingRef.current = false;
+        setOpeningId(null);
+      }
     }
   };
 
@@ -215,7 +242,7 @@ const NewChat = () => {
       {/* Header */}
       <View className="flex-row items-center gap-1 px-3 pb-3 pt-2">
         <Pressable
-          onPress={() => router.back()}
+          onPress={goBack}
           accessibilityRole="button"
           accessibilityLabel="Go back"
           hitSlop={8}

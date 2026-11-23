@@ -7,7 +7,10 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
 const USERNAME_PATTERN = /^[a-z0-9_]{3,20}$/;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/; // basic shape check only
 const USERNAME_TAKEN = "That username is taken. Try another?";
+const GENERIC_ERROR =
+  "Something went wrong. Check your connection and try again.";
 
 const SignUp = () => {
   const [username, setUsername] = useState("");
@@ -43,6 +46,9 @@ const SignUp = () => {
     if (!cleanEmail) {
       setEmailError("Enter your email.");
       hasError = true;
+    } else if (!EMAIL_PATTERN.test(cleanEmail)) {
+      setEmailError("Enter a valid email.");
+      hasError = true;
     }
     if (password.length < 6) {
       setPasswordError("Password must be at least 6 characters.");
@@ -60,7 +66,7 @@ const SignUp = () => {
 
       if (rpcError) {
         console.log("RPC error:", rpcError);
-        setFormError("Something went wrong. Please try again.");
+        setFormError(GENERIC_ERROR);
         return;
       }
       if (!available) {
@@ -79,14 +85,18 @@ const SignUp = () => {
       if (error) {
         console.log("SignUp error:", error.code, error.message);
         if (error.code === "user_already_exists") {
-          setEmailError("An account with this email already exists.");
+          // Also what a person sees if an earlier attempt succeeded but its response was lost
+          setEmailError(
+            "An account with this email already exists. Try logging in.",
+          );
         } else if (error.code === "weak_password") {
           setPasswordError("Choose a stronger password.");
         } else if (error.message.includes("Database error saving new user")) {
           // two people grabbed the same username at the same instant
           setUsernameError(USERNAME_TAKEN);
         } else {
-          setFormError("Something went wrong. Please try again.");
+          // Network failures come back as a returned error, not a throw
+          setFormError(GENERIC_ERROR);
         }
         return;
       }
@@ -95,7 +105,7 @@ const SignUp = () => {
       // into the app as soon as the session exists.
     } catch (e) {
       console.log("Unexpected error:", e);
-      setFormError("Network error. Check your connection and try again.");
+      setFormError(GENERIC_ERROR);
     } finally {
       setLoading(false);
     }

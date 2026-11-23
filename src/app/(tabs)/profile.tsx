@@ -1,12 +1,19 @@
-// src/app/(tabs)/profile.tsx  (Day 1: view mode + working Log out)
+// src/app/(tabs)/profile.tsx  (view mode + working Log out)
 // Log out relies on Stack.Protected in the root layout to send the user to Log in.
 
 import Button from "@/components/button";
 import { supabase } from "@/lib/supabase";
 import type { User } from "@supabase/supabase-js";
 import { useFocusEffect } from "expo-router";
-import { useCallback, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, Text, View } from "react-native";
+import { useCallback, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  Platform,
+  Pressable,
+  Text,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 type Profile = {
@@ -33,6 +40,16 @@ const formatJoined = (iso?: string) => {
   });
 };
 
+// Alert.alert shows nothing on web, so the browser test client uses its own boxes.
+// The app itself is mobile-only: on a phone these go straight to Alert.alert.
+const showMessage = (title: string, message: string) => {
+  if (Platform.OS === "web") {
+    window.alert(`${title}\n\n${message}`);
+    return;
+  }
+  Alert.alert(title, message);
+};
+
 const InfoRow = ({ label, value }: { label: string; value: string }) => (
   <View className="flex-row items-center justify-between gap-4 py-4">
     <Text className="font-nunito-regular text-body text-ink-muted">
@@ -56,42 +73,60 @@ const ProfileScreen = () => {
   const [error, setError] = useState("");
   const [loggingOut, setLoggingOut] = useState(false);
 
+  // True once a profile has been shown. From then on, refreshes are quiet:
+  // no spinner, and a failed refresh keeps what's already on screen.
+  const hasLoadedRef = useRef(false);
+
   const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
+    const quiet = hasLoadedRef.current;
+    if (!quiet) {
+      setLoading(true);
+      setError("");
+    }
 
     try {
-      const { data: userData, error: userError } =
-        await supabase.auth.getUser();
-      if (userError || !userData.user) {
-        setError(
-          "Couldn't load your account. Check your connection and try again.",
-        );
+      // The session already holds the account details, so no network call is needed
+      const { data: sessionData } = await supabase.auth.getSession();
+      const sessionUser = sessionData.session?.user;
+      if (!sessionUser) {
+        if (!quiet) {
+          setError(
+            "Couldn't load your account. Check your connection and try again.",
+          );
+        }
         return;
       }
-      setUser(userData.user);
 
       const { data, error: profileError } = await supabase
         .from("profiles")
         .select("id, username, display_name, bio")
-        .eq("id", userData.user.id)
+        .eq("id", sessionUser.id)
         .maybeSingle();
 
       if (profileError || !data) {
-        setError(
-          "Couldn't load your profile. Check your connection and try again.",
-        );
+        if (!quiet) {
+          setError(
+            "Couldn't load your profile. Check your connection and try again.",
+          );
+        } else if (__DEV__) {
+          console.log("profile refresh failed:", profileError?.message);
+        }
         return;
       }
+
+      setUser(sessionUser);
       setProfile(data as Profile);
+      hasLoadedRef.current = true;
     } catch {
-      setError("Network error. Check your connection and try again.");
+      if (!quiet) {
+        setError("Network error. Check your connection and try again.");
+      }
     } finally {
-      setLoading(false);
+      if (!quiet) setLoading(false);
     }
   }, []);
 
-  // Reload on focus so Week 3 edits show up without extra wiring
+  // Reload on focus so edits show up without extra wiring
   useFocusEffect(
     useCallback(() => {
       load();
@@ -101,22 +136,40 @@ const ProfileScreen = () => {
   const doLogOut = async () => {
     if (loggingOut) return; // blocks double taps
     setLoggingOut(true);
+
     try {
-      const { error: signOutError } = await supabase.auth.signOut();
-      if (signOutError) {
-        Alert.alert("Couldn't log out", "Please try again.");
-      }
-      // On success the session becomes null and the root layout's
-      // Stack.Protected moves the user to the auth screens.
-    } catch {
-      Alert.alert("Couldn't log out", "Check your connection and try again.");
-    } finally {
-      setLoggingOut(false);
+      // "local" ends only this phone's session. The default, "global", would
+      // sign the user out of every device they are logged in on.
+      await supabase.auth.signOut({ scope: "local" });
+    } catch (e) {
+      if (__DEV__) console.log("sign out threw:", String(e));
     }
+
+    // Don't trust the call's result: check whether the session is really gone.
+    // If it is, Stack.Protected is already moving the user to Log in.
+    let stillSignedIn = true;
+    try {
+      const { data } = await supabase.auth.getSession();
+      stillSignedIn = !!data.session;
+    } catch {
+      // can't tell, so treat it as still signed in
+    }
+
+    if (stillSignedIn) {
+      showMessage("Couldn't log out", "Check your connection and try again.");
+    }
+    setLoggingOut(false);
   };
 
   const confirmLogOut = () => {
-    Alert.alert("Log out?", "You'll need to sign in again to see your chats.", [
+    const message = "You'll need to sign in again to see your chats.";
+
+    if (Platform.OS === "web") {
+      if (window.confirm(`Log out?\n\n${message}`)) doLogOut();
+      return;
+    }
+
+    Alert.alert("Log out?", message, [
       { text: "Cancel", style: "cancel" },
       { text: "Log out", style: "destructive", onPress: doLogOut },
     ]);
@@ -190,7 +243,7 @@ const ProfileScreen = () => {
           </Text>
         ) : null}
 
-        {/* Week 3: wire this up to the editing state */}
+        {/* Week 3 Day 6: wire this up to the editing state */}
         <Pressable
           disabled
           className="mt-5 rounded-full border border-line bg-surface px-6 py-2.5 opacity-60"

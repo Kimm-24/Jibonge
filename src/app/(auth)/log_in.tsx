@@ -7,6 +7,8 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
 const BAD_CREDENTIALS = "Email or password is incorrect. Please try again.";
+const GENERIC_ERROR =
+  "Something went wrong. Check your connection and try again.";
 
 const LogIn = () => {
   const [email, setEmail] = useState("");
@@ -51,7 +53,8 @@ const LogIn = () => {
           // Deliberately vague: doesn't say which one was wrong
           setPasswordError(BAD_CREDENTIALS);
         } else {
-          setFormError("Something went wrong. Please try again.");
+          // Network failures come back as a returned error, not a throw
+          setFormError(GENERIC_ERROR);
         }
         return;
       }
@@ -59,7 +62,7 @@ const LogIn = () => {
       // No redirect needed: the root layout's Stack.Protected moves the user
       // into the app as soon as the session exists.
     } catch {
-      setFormError("Network error. Check your connection and try again.");
+      setFormError(GENERIC_ERROR);
     } finally {
       setLoading(false);
     }

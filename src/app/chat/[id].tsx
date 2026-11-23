@@ -1,3 +1,4 @@
+// src/app/chat/[id].tsx
 import Avatar from "@/components/avatar";
 import Button from "@/components/button";
 import MessageBubble from "@/components/message_bubble";
@@ -77,6 +78,13 @@ const ChatScreen = () => {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const listRef = useRef<FlatList<Msg>>(null);
+
+  // Back if there is somewhere to go back to. After a browser reload on this
+  // URL there is no history, so go to the Inbox instead.
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/");
+  };
 
   // Refs so Realtime and AppState callbacks always see the current values
   const myIdRef = useRef<string | null>(null);
@@ -243,8 +251,14 @@ const ChatScreen = () => {
   useEffect(() => {
     if (!conversationId) return;
 
+    // Unique name per subscription. supabase-js hands back an existing channel
+    // for a repeated name, and removing one finishes asynchronously, so a fixed
+    // name could give a new screen a channel that is already subscribed (which
+    // throws). A unique name means two chat screens can never share a channel.
+    const topic = `chat:${conversationId}:${Math.random().toString(36).slice(2, 8)}`;
+
     const channel = supabase
-      .channel(`chat:${conversationId}`)
+      .channel(topic)
       .on(
         "postgres_changes",
         {
@@ -472,7 +486,7 @@ const ChatScreen = () => {
         <Button title="Try again" onPress={load} />
 
         <Pressable
-          onPress={() => router.back()}
+          onPress={goBack}
           accessibilityRole="button"
           className="mt-4 items-center py-3.5"
         >
@@ -490,7 +504,7 @@ const ChatScreen = () => {
       {/* Header */}
       <View className="flex-row items-center gap-3 border-b border-line px-3 pb-3 pt-2">
         <Pressable
-          onPress={() => router.back()}
+          onPress={goBack}
           accessibilityRole="button"
           accessibilityLabel="Go back"
           hitSlop={8}
