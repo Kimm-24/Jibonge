@@ -9,6 +9,7 @@ type MessageBubbleProps = {
   firstInRun: boolean; // first bubble of a run from the same sender: more space above
   lastInRun: boolean; // last bubble of a run: gets the small "tail" corner and the timestamp
   status?: "sending" | "failed"; // local only: absent once the message is saved
+  seen?: boolean; // your newest saved message, and the other person has read it
   onRetry?: () => void; // called when a failed bubble is tapped
 };
 
@@ -19,6 +20,7 @@ const MessageBubble = ({
   firstInRun,
   lastInRun,
   status,
+  seen = false,
   onRetry,
 }: MessageBubbleProps) => {
   const align = mine ? "items-end" : "items-start";
@@ -26,6 +28,7 @@ const MessageBubble = ({
 
   const isSending = status === "sending";
   const isFailed = status === "failed";
+  const showSeen = seen && mine && !isSending && !isFailed;
 
   const color = isFailed
     ? "border border-error bg-surface"
@@ -58,6 +61,7 @@ const MessageBubble = ({
   );
 
   // Failed: shown on every failed bubble, not only the last of a run.
+  // Seen: also shown regardless of the run, because it must not be hidden.
   // Otherwise: sending/time only under the last bubble of a run.
   const caption = isFailed ? (
     <View className="mt-1 flex-row items-center gap-1">
@@ -66,6 +70,10 @@ const MessageBubble = ({
         Not sent · Tap to retry
       </Text>
     </View>
+  ) : showSeen ? (
+    <Text className="mt-1 font-nunito-regular text-caption text-ink-muted">
+      {time} · Seen
+    </Text>
   ) : lastInRun ? (
     <Text className="mt-1 font-nunito-regular text-caption text-ink-muted">
       {isSending ? "Sending…" : time}

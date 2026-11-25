@@ -65,10 +65,18 @@ const byNewest = (a: Msg, b: Msg) => {
 // Server rows win (fresh read_at, real timestamp, no local status). Local-only
 // messages are kept: sending or failed messages, and anything that arrived
 // over Realtime during a fetch.
+// One exception: read_at only ever goes from empty to set, never back. So if
+// the screen already knows a message was read and a slightly older fetch says
+// it wasn't, the screen is right and keeps its read_at.
 const mergeMessages = (local: Msg[], server: Msg[]) => {
+  const localById = new Map(local.map((m) => [m.id, m]));
+  const merged = server.map((s): Msg => {
+    const l = localById.get(s.id);
+    return l && !s.read_at && l.read_at ? { ...s, read_at: l.read_at } : s;
+  });
   const serverIds = new Set(server.map((m) => m.id));
   const extras = local.filter((m) => !serverIds.has(m.id));
-  return [...server, ...extras].sort(byNewest);
+  return [...merged, ...extras].sort(byNewest);
 };
 
 const ChatScreen = () => {
@@ -110,7 +118,7 @@ const ChatScreen = () => {
   const [inputFocused, setInputFocused] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
 
-  // Dev log: how many messages are on screen (50, then 100, then 138 in the seeded test)
+  // Dev log: how many messages are on screen
   useEffect(() => {
     if (__DEV__) console.log("chat messages on screen:", messages.length);
   }, [messages.length]);
@@ -223,7 +231,8 @@ const ChatScreen = () => {
   }, [load]);
 
   // Quiet catch-up: fetch the newest page and merge it in. No spinner, and
-  // failures are only logged because the next trigger will try again.
+  // failures are only logged because the next trigger will try again. This is
+  // also what repairs a "Seen" whose Realtime update was missed.
   const syncLatest = useCallback(
     async (reason: string) => {
       if (!conversationId) return;
@@ -260,8 +269,9 @@ const ChatScreen = () => {
     [conversationId, markRead],
   );
 
-  // Realtime: new messages in this conversation (RLS still applies).
-  // Realtime doesn't replay what we missed, so every (re)connect triggers a sync.
+  // Realtime for this conversation (RLS still applies): new messages (INSERT)
+  // and read receipts (UPDATE). Realtime doesn't replay what we missed, so every
+  // (re)connect triggers a sync.
   useEffect(() => {
     if (!conversationId) return;
 
@@ -296,6 +306,32 @@ const ChatScreen = () => {
 
           // Someone else's message arrived while we're looking at the chat
           if (incoming.sender_id !== myIdRef.current) markRead();
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "messages",
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        (payload) => {
+          const row = payload.new as Msg;
+          if (__DEV__) console.log("chat read receipt:", row.id, row.read_at);
+
+          // Only update a message that is already on screen. Never add one: an
+          // older message the other person just read would otherwise land at the
+          // top as a stray with a gap below it, and the pagination cursor would
+          // jump over that gap. Older messages get their read_at when paged in.
+          setMessages((prev) =>
+            prev.map(
+              (m): Msg =>
+                m.id === row.id && m.read_at !== row.read_at
+                  ? { ...m, read_at: row.read_at }
+                  : m,
+            ),
+          );
         },
       )
       .subscribe((status) => {
@@ -539,6 +575,17 @@ const ChatScreen = () => {
   const canSend = text.trim().length > 0;
   const otherName = other?.display_name?.trim() || other?.username || "";
 
+  // "Seen" belongs to your newest SAVED message, and only once it has been read.
+  // Sending and failed bubbles are skipped. If that message is unread, nothing is
+  // marked, so sending something new moves "Seen" off the older one.
+  let seenId: string | null = null;
+  for (const m of messages) {
+    if (m.sender_id === myId && !m.status) {
+      if (m.read_at) seenId = m.id;
+      break;
+    }
+  }
+
   // ---------- Loading and error states ----------
   if (loading) {
     return (
@@ -665,6 +712,7 @@ const ChatScreen = () => {
                   mine={item.sender_id === myId}
                   time={formatTime(item.created_at)}
                   status={item.status}
+                  seen={item.id === seenId}
                   onRetry={() => retrySend(item.id)}
                   firstInRun={
                     !older ||
