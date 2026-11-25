@@ -36,7 +36,7 @@ type Person = {
   display_name: string | null;
 };
 
-const PAGE_SIZE = 50; // Week 3 Day 4 adds "load older" on top of this
+const PAGE_SIZE = 50; // the newest page on open, and the size of each older page
 const MESSAGE_COLUMNS = "id, sender_id, body, created_at, read_at";
 
 // Client-generated id so a failed send can be retried safely: the same id is
@@ -90,6 +90,7 @@ const ChatScreen = () => {
   const myIdRef = useRef<string | null>(null);
   const readyRef = useRef(false); // true only while the chat itself is on screen
   const inFlightRef = useRef<Set<string>>(new Set()); // ids being sent right now
+  const loadingOlderRef = useRef(false); // true while an older page is being fetched
 
   const [myId, setMyId] = useState<string | null>(null);
   const [other, setOther] = useState<Person | null>(null);
@@ -100,9 +101,19 @@ const ChatScreen = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  // Older messages: more may exist, one is loading, or the last attempt failed
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderFailed, setOlderFailed] = useState(false);
+
   const [text, setText] = useState("");
   const [inputFocused, setInputFocused] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+
+  // Dev log: how many messages are on screen (50, then 100, then 138 in the seeded test)
+  useEffect(() => {
+    if (__DEV__) console.log("chat messages on screen:", messages.length);
+  }, [messages.length]);
 
   // Mark the other person's messages as read. Only while the app is in the
   // foreground and the chat is actually showing. The server only ever touches
@@ -187,12 +198,15 @@ const ChatScreen = () => {
         return;
       }
 
+      const firstPage = (messagesRes.data ?? []) as Msg[];
+
       setOther(profileRes.data as Person);
 
       // Merge, don't overwrite: a message may have arrived over Realtime meanwhile
-      setMessages((prev) =>
-        mergeMessages(prev, (messagesRes.data ?? []) as Msg[]),
-      );
+      setMessages((prev) => mergeMessages(prev, firstPage));
+
+      // A full page means there may be older messages behind it
+      setHasMore(firstPage.length === PAGE_SIZE);
 
       // The chat is on screen now: clear its unread badge
       readyRef.current = true;
@@ -324,6 +338,70 @@ const ChatScreen = () => {
       hide.remove();
     };
   }, []);
+
+  // ---------- Older messages ----------
+
+  // Fetch the page just before the oldest SAVED message on screen. The cursor is
+  // (created_at, id) so messages sharing one timestamp are never skipped, and the
+  // timestamp stays the exact string the server sent (a JS Date would cut the
+  // microseconds). Sending and failed bubbles carry the phone's clock and are never used.
+  const loadOlder = async () => {
+    if (!conversationId || !hasMore) return;
+    if (loadingOlderRef.current) return; // one page at a time
+
+    // messages is newest first, so the oldest saved message is the last one without a status
+    let cursor: Msg | undefined;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (!messages[i].status) {
+        cursor = messages[i];
+        break;
+      }
+    }
+    if (!cursor) return;
+
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    setOlderFailed(false);
+
+    try {
+      const { data, error: olderError } = await supabase
+        .from("messages")
+        .select(MESSAGE_COLUMNS)
+        .eq("conversation_id", conversationId)
+        .or(
+          `created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`,
+        )
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(PAGE_SIZE);
+
+      if (olderError || !data) {
+        if (__DEV__)
+          console.log("chat older page failed:", olderError?.message);
+        setOlderFailed(true);
+        return;
+      }
+
+      const rows = data as Msg[];
+      if (__DEV__) {
+        console.log(
+          "chat older page:",
+          rows.length,
+          "rows, more:",
+          rows.length === PAGE_SIZE,
+        );
+      }
+
+      setMessages((prev) => mergeMessages(prev, rows));
+      setHasMore(rows.length === PAGE_SIZE);
+    } catch (e) {
+      if (__DEV__) console.log("chat older page threw:", String(e));
+      setOlderFailed(true);
+    } finally {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+    }
+  };
 
   // ---------- Sending ----------
 
@@ -553,6 +631,30 @@ const ChatScreen = () => {
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             contentContainerStyle={{ paddingVertical: 12 }}
+            // Inverted list: the "end" is the top of the screen, so reaching it
+            // loads older messages. After a failure, only the retry row loads again.
+            onEndReached={() => {
+              if (!olderFailed) loadOlder();
+            }}
+            onEndReachedThreshold={0.5}
+            ListFooterComponent={
+              // In an inverted list the footer sits at the top of the screen
+              loadingOlder ? (
+                <View className="items-center py-4">
+                  <ActivityIndicator color="#d2432e" />
+                </View>
+              ) : olderFailed ? (
+                <Pressable
+                  onPress={loadOlder}
+                  accessibilityRole="button"
+                  className="items-center px-6 py-4 active:opacity-70"
+                >
+                  <Text className="text-center font-nunito-semibold text-caption text-error">
+                    Couldn't load earlier messages. Tap to retry
+                  </Text>
+                </Pressable>
+              ) : null
+            }
             renderItem={({ item, index }) => {
               const newer = messages[index - 1]; // shown below this one
               const older = messages[index + 1]; // shown above this one
