@@ -9,6 +9,8 @@ const FormField = ({
   error,
   onFocus,
   onBlur,
+  editable = true,
+  multiline = false,
   ...inputProps
 }: FormFieldProps) => {
   const [focused, setFocused] = useState(false);
@@ -18,11 +20,15 @@ const FormField = ({
     : focused
       ? "border-ink"
       : "border-line";
+  const inputSize = multiline ? "min-h-32 py-3" : "h-14";
+  const textColor = editable ? "text-ink" : "text-ink-muted opacity-60";
 
   return (
     <View className="w-full">
       <TextInput
         {...inputProps}
+        editable={editable}
+        multiline={multiline}
         onFocus={(e) => {
           setFocused(true);
           onFocus?.(e);
@@ -32,7 +38,7 @@ const FormField = ({
           onBlur?.(e);
         }}
         placeholderTextColor="#836863"
-        className={`h-14 w-full rounded-button border bg-surface px-4 font-nunito-regular text-body text-ink ${borderColor}`}
+        className={`w-full rounded-button border bg-surface px-4 font-nunito-regular text-body ${inputSize} ${textColor} ${borderColor}`}
       />
       {error ? (
         <Text className="mt-1 font-nunito-regular text-caption text-error">

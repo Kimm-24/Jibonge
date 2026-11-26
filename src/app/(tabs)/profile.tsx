@@ -2,6 +2,7 @@
 // Log out relies on Stack.Protected in the root layout to send the user to Log in.
 
 import Button from "@/components/button";
+import FormField from "@/components/form_field";
 import { supabase } from "@/lib/supabase";
 import type { User } from "@supabase/supabase-js";
 import { useFocusEffect } from "expo-router";
@@ -9,12 +10,18 @@ import { useCallback, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
   Platform,
   Pressable,
+  ScrollView,
   Text,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+const NETWORK_SAVE_ERROR =
+  "Couldn't save. Check your connection and try again.";
+const PROFILE_CHECK_ERROR = "That name or bio isn't allowed.";
 
 type Profile = {
   id: string;
@@ -22,6 +29,8 @@ type Profile = {
   display_name: string | null; // rename if your column differs
   bio: string | null; // rename if your column differs
 };
+
+type ProfileChanges = Partial<Pick<Profile, "display_name" | "bio">>;
 
 const getInitials = (name: string) => {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -72,14 +81,25 @@ const ProfileScreen = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [loggingOut, setLoggingOut] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const [draftDisplayName, setDraftDisplayName] = useState("");
+  const [draftBio, setDraftBio] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
 
   // True once a profile has been shown. From then on, refreshes are quiet:
   // no spinner, and a failed refresh keeps what's already on screen.
   const hasLoadedRef = useRef(false);
+  const isEditingRef = useRef(false);
+  const profileLoadVersionRef = useRef(0);
 
   const load = useCallback(async () => {
+    const loadVersion = ++profileLoadVersionRef.current;
     const quiet = hasLoadedRef.current;
-    if (!quiet) {
+    const isCurrentLoad = () =>
+      loadVersion === profileLoadVersionRef.current && !isEditingRef.current;
+
+    if (!quiet && isCurrentLoad()) {
       setLoading(true);
       setError("");
     }
@@ -89,7 +109,7 @@ const ProfileScreen = () => {
       const { data: sessionData } = await supabase.auth.getSession();
       const sessionUser = sessionData.session?.user;
       if (!sessionUser) {
-        if (!quiet) {
+        if (!quiet && isCurrentLoad()) {
           setError(
             "Couldn't load your account. Check your connection and try again.",
           );
@@ -104,25 +124,27 @@ const ProfileScreen = () => {
         .maybeSingle();
 
       if (profileError || !data) {
-        if (!quiet) {
+        if (!quiet && isCurrentLoad()) {
           setError(
             "Couldn't load your profile. Check your connection and try again.",
           );
-        } else if (__DEV__) {
+        } else if (quiet && isCurrentLoad() && __DEV__) {
           console.log("profile refresh failed:", profileError?.message);
         }
         return;
       }
 
-      setUser(sessionUser);
-      setProfile(data as Profile);
-      hasLoadedRef.current = true;
+      if (isCurrentLoad()) {
+        setUser(sessionUser);
+        setProfile(data as Profile);
+        hasLoadedRef.current = true;
+      }
     } catch {
-      if (!quiet) {
+      if (!quiet && isCurrentLoad()) {
         setError("Network error. Check your connection and try again.");
       }
     } finally {
-      if (!quiet) setLoading(false);
+      if (!quiet && isCurrentLoad()) setLoading(false);
     }
   }, []);
 
@@ -132,6 +154,75 @@ const ProfileScreen = () => {
       load();
     }, [load]),
   );
+
+  const startEditing = () => {
+    if (!profile) return;
+
+    profileLoadVersionRef.current += 1;
+    isEditingRef.current = true;
+    setDraftDisplayName(profile.display_name ?? "");
+    setDraftBio(profile.bio ?? "");
+    setSaveError("");
+    setIsEditing(true);
+  };
+
+  const cancelEditing = () => {
+    profileLoadVersionRef.current += 1;
+    isEditingRef.current = false;
+    setIsEditing(false);
+    setSaveError("");
+  };
+
+  const cleanDisplayName = draftDisplayName.trim();
+  const displayNameIsValid =
+    cleanDisplayName.length >= 1 && cleanDisplayName.length <= 40;
+  const bioIsValid = draftBio.length <= 160;
+  const changes: ProfileChanges = {};
+
+  if (cleanDisplayName !== (profile?.display_name ?? "")) {
+    changes.display_name = cleanDisplayName;
+  }
+  if (draftBio !== (profile?.bio ?? "")) {
+    changes.bio = draftBio;
+  }
+
+  const hasChanges = Object.keys(changes).length > 0;
+  const canSave =
+    displayNameIsValid && bioIsValid && hasChanges && !saving;
+
+  const saveProfile = async () => {
+    if (!profile || !user || !canSave) return;
+
+    setSaving(true);
+    setSaveError("");
+
+    try {
+      const { data, error: updateError } = await supabase
+        .from("profiles")
+        .update(changes)
+        .eq("id", user.id)
+        .select("id, username, display_name, bio")
+        .single();
+
+      if (updateError || !data) {
+        setSaveError(
+          updateError?.code === "23514"
+            ? PROFILE_CHECK_ERROR
+            : NETWORK_SAVE_ERROR,
+        );
+        return;
+      }
+
+      profileLoadVersionRef.current += 1;
+      setProfile(data as Profile);
+      isEditingRef.current = false;
+      setIsEditing(false);
+    } catch {
+      setSaveError(NETWORK_SAVE_ERROR);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const doLogOut = async () => {
     if (loggingOut) return; // blocks double taps
@@ -219,6 +310,99 @@ const ProfileScreen = () => {
 
   const name = profile.display_name?.trim() || profile.username;
 
+  if (isEditing) {
+    return (
+      <KeyboardAvoidingView
+        className="flex-1 bg-background"
+        style={{ paddingTop: insets.top }}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+      >
+        <ScrollView
+          className="flex-1 px-5"
+          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 24) }}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View className="pb-6 pt-8">
+            <Text className="font-nunito-bold text-heading text-ink">
+              Edit profile
+            </Text>
+          </View>
+
+          <View className="mb-5">
+            <Text className="mb-2 font-nunito-semibold text-label text-ink">
+              Display name
+            </Text>
+            <FormField
+              value={draftDisplayName}
+              onChangeText={(value) => {
+                setDraftDisplayName(value);
+                if (saveError) setSaveError("");
+              }}
+              maxLength={40}
+              autoCapitalize="words"
+              placeholder="Display name"
+            />
+          </View>
+
+          <View className="mb-5">
+            <Text className="mb-2 font-nunito-semibold text-label text-ink">
+              Bio
+            </Text>
+            <FormField
+              value={draftBio}
+              onChangeText={(value) => {
+                setDraftBio(value);
+                if (saveError) setSaveError("");
+              }}
+              multiline
+              maxLength={160}
+              textAlignVertical="top"
+              placeholder="Tell people a little about yourself"
+            />
+            <Text className="mt-1 text-right font-nunito-regular text-caption text-ink-muted">
+              {draftBio.length}/160
+            </Text>
+          </View>
+
+          <View className="mb-5">
+            <Text className="mb-2 font-nunito-semibold text-label text-ink">
+              Username
+            </Text>
+            <FormField
+              value={`@${profile.username}`}
+              editable={false}
+              accessibilityLabel="Username, cannot be edited"
+            />
+          </View>
+
+          {saveError ? (
+            <Text className="mb-4 font-nunito-regular text-body text-error">
+              {saveError}
+            </Text>
+          ) : null}
+
+          <Button
+            title="Save changes"
+            onPress={saveProfile}
+            loading={saving}
+            disabled={!canSave}
+          />
+          <Pressable
+            onPress={cancelEditing}
+            disabled={saving}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: saving }}
+            className="mt-4 items-center py-3.5 active:opacity-80"
+          >
+            <Text className="font-nunito-semibold text-label text-ink">
+              Cancel
+            </Text>
+          </Pressable>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    );
+  }
+
   return (
     <View
       className="flex-1 bg-background px-5"
@@ -243,10 +427,10 @@ const ProfileScreen = () => {
           </Text>
         ) : null}
 
-        {/* Week 3 Day 6: wire this up to the editing state */}
         <Pressable
-          disabled
-          className="mt-5 rounded-full border border-line bg-surface px-6 py-2.5 opacity-60"
+          onPress={startEditing}
+          accessibilityRole="button"
+          className="mt-5 rounded-full border border-line bg-surface px-6 py-2.5 active:opacity-80"
         >
           <Text className="font-nunito-semibold text-label text-ink">
             Edit profile
