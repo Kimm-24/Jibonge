@@ -42,3 +42,8 @@ example
 # generated native folders
 /ios
 /android
+
+
+# Agent skills (installed locally; pinned versions are in skills-lock.json)
+.agents/
+.github/skills/
