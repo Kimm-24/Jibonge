@@ -72,11 +72,15 @@ Use the publishable (anon) key only. Never put a secret or service-role key in t
 ### 4. Set up Supabase
 
 1. In **Authentication → Providers**, enable Email. For local development, turn **Confirm email** off.
-2. In the SQL editor, run the files in `supabase/` in this order:
+2. In the SQL editor, run the setup files in this order:
    1. `01_profiles.sql` creates the `profiles` table, its policies, the signup trigger and the username check
    2. `02_messaging.sql` creates `conversations` and `messages`, their policies, grants, trigger and the create-or-get function
    3. `03_realtime_and_read.sql` adds `messages` to the Realtime publication (safe to re-run) and creates `mark_conversation_read`
    4. `04_get_inbox.sql` creates `get_inbox`
+   5. `05_profile_grants.sql` limits which profile columns signed-in users can update
+   6. `06_profile_constraints.sql` adds profile field constraints
+
+   `02_messaging.sql` creates schema objects and is intended to run once on a fresh project. The SQL files under `supabase/tests/` are tests, not setup migrations.
 
 ### 5. Run
 
@@ -159,14 +163,15 @@ supabase/              SQL for the database, and tests in supabase/tests/
 
 ## Testing
 
-Run the SQL tests in the Supabase SQL editor. The newer scripts look users up by username and end in a rollback, so they leave no data behind.
+Run SQL tests only in a dedicated test Supabase project. Run each rollback-based script as one complete execution; do not run selected statements from the middle of a script.
 
 - `supabase/tests/week2_tests.sql`: 9 checks on `mark_conversation_read` (recipient only, never your own messages, strangers and signed-out users refused, `read_at` set once and never overwritten, message data untouched). Prints `ALL 9 TESTS PASSED`.
 - `supabase/tests/week2_inbox_tests.sql`: 7 checks on `get_inbox` (own conversations only, empty chats hidden, unread counts, newest-first order, signed-out users blocked). Prints `ALL 7 INBOX TESTS PASSED`.
+- `supabase/tests/week3_tests.sql`: 16 checks on profile update permissions and constraints, plus conversation creation. Prints `ALL 16 TESTS PASSED`.
 
-These expect three test accounts with the usernames `owen_mwah`, `amara15` and `kimaniii`. Change the usernames at the top of each script if yours differ.
+The Week 2 tests expect test accounts named `owen_mwah`, `amara15` and `kimaniii`; the Week 3 tests expect `owen_mwah` and `amara15`.
 
-- `supabase/tests/messaging_tests.sql`: 41 checks on the Week 1 rules. It impersonates two users and a stranger and tries to break each rule: reading other people's chats, spoofing a sender, editing or deleting messages, faking timestamps, invalid message bodies, duplicate conversations and the trigger's ordering. It still has the old test users' ids written into it and deletes any conversation between them, so update the ids to your own test accounts and do not run it against real conversations.
+- `supabase/tests/messaging_tests.sql`: checks conversation and messaging permissions, message validation, and the last-message trigger. It expects dedicated test accounts named `msg_test_a`, `msg_test_b` and `msg_test_c`. It verifies those fixtures and that none of them has an existing conversation before testing. All test-created rows are inside a transaction that ends in `ROLLBACK`; it does not delete existing conversations.
 
 ## Demo
 
