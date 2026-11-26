@@ -87,7 +87,10 @@ const NewChat = () => {
     }
   };
 
-  // Debounce: search only after the user pauses typing
+  // Debounce: search only after the user pauses typing.
+  // The empty-query branch resets state immediately on purpose, so results and
+  // errors clear the moment the box is emptied.
+  /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     // Any change to the query invalidates a search still in flight, including
     // one that started before the user kept typing. Its late response is ignored.
@@ -105,8 +108,8 @@ const NewChat = () => {
     setLoading(true);
     const timer = setTimeout(() => search(term), DEBOUNCE_MS);
     return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   const openChat = async (person: Person) => {
     if (openingRef.current) return; // blocks double taps, even in the same instant

@@ -227,6 +227,7 @@ const ChatScreen = () => {
   }, [conversationId, markRead]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loading on mount; load() begins with setLoading(true) on purpose
     load();
   }, [load]);
 
@@ -697,7 +698,7 @@ const ChatScreen = () => {
                   className="items-center px-6 py-4 active:opacity-70"
                 >
                   <Text className="text-center font-nunito-semibold text-caption text-error">
-                    Couldn't load earlier messages. Tap to retry
+                    {"Couldn't load earlier messages. Tap to retry"}
                   </Text>
                 </Pressable>
               ) : null
