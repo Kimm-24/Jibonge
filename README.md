@@ -1,46 +1,62 @@
 # Jibonge
 
-A mobile, one-to-one messaging app built with React Native, Expo and Supabase.
+A mobile-first, one-to-one messaging app built with React Native, Expo, TypeScript and Supabase.
 
-Jibonge is a small, complete messaging product: sign up, find a person, and chat with them one-to-one, with messages stored in a database, delivered in real time and protected by row-level security. It is not trying to match WhatsApp feature for feature.
+Jibonge lets people create an account, find another user and have a private one-to-one text conversation. Messages are stored in Supabase Postgres, delivered in real time and protected by row-level security (RLS).
 
-**Status:** Week 2 complete. Real-time delivery, the live inbox and read/unread state all work, and the app builds and installs as a standalone Android APK through EAS. Failed-send retry, pagination, "Seen" and profile editing are next.
+The goal is a small, coherent messaging product—not a WhatsApp clone.
+
+**Project status:** The core messaging experience is implemented, including authentication, the live inbox, real-time messaging, read/unread state, failed-send retry, older-message pagination, Seen receipts and profile editing. Final device testing, backend test execution and demo preparation should be completed before calling the MVP release-ready.
 
 ## Features
 
-**Working now**
+### Implemented
 
-- Sign up, log in and log out, with the session kept between launches
-- Unique usernames, with an availability check on sign up
-- Profile screen (name, @username, bio, email, join date)
-- Search for people by name or username (partial match, excludes yourself)
-- Start or reopen a one-to-one conversation (never creates duplicates)
-- Send and read text messages with timestamps, saved to the database
-- Real-time delivery: a message appears on the other device without refreshing
-- Catch-up after a gap: the chat and inbox refetch when the app returns to the foreground or the connection reconnects
-- Inbox with the other person's name, latest-message preview, timestamp and a yellow unread count, newest conversation first
-- Live inbox: rows move to the top and badges update as messages arrive
-- Read state: opening a chat marks the other person's messages as read, only while the app is in the foreground
-- Optimistic sending, with loading, empty and error states
+- Sign up, log in and log out, with sessions persisted between launches
+- Unique usernames, with an availability check during sign up
+- Profile viewing and editing (display name and bio); username is read-only
+- Search for people by name or username, excluding the signed-in user
+- Start or reopen a one-to-one conversation without creating duplicates
+- Send and receive text messages with timestamps
+- Real-time message delivery without refreshing
+- Catch-up sync when the app returns to the foreground or a Realtime subscription reconnects
+- Inbox with the other person's details, latest-message preview, timestamp and unread count
+- Live inbox updates when messages arrive
+- Read/unread state: opening a conversation marks the other person's messages as read while the app is in the foreground
+- Seen receipt on the newest saved message sent by you, once the recipient has read it
+- Optimistic message sending, with sending and failed states
+- Tap a failed message to retry sending it; the same message ID is reused to prevent duplicate messages
+- Load older messages in pages of 50, using a stable (created_at, id) cursor
+- Loading, empty, error and retry states in the main messaging screens
+- Android APK builds configured through EAS
 
-**Planned**
+### Remaining / not part of the core MVP
 
-- Failed-send retry, pagination of older messages, "Seen" status, profile editing
-- Backend tests for the final build, demo accounts, README polish
+- Final end-to-end testing on physical devices and across two user accounts
+- Run and record the current Supabase SQL test scripts against a dedicated test setup
+- Prepare demo accounts and publish a current APK download link
+- Online presence and a total unread badge on the Chats tab are optional stretch features, not core requirements
 
-**Stretch, only if time allows:** online presence, unread total on the Chats tab.
+### Deliberately out of scope
 
-**Deliberately out of scope:** group chats, voice and video calls, stories, media and file sharing, message editing and deletion, typing indicators, push notifications. End-to-end encryption is **not** implemented, and the app does not claim it.
+- Group chats
+- Voice or video calls
+- Photos, videos and file sharing
+- Stories
+- Message editing and deletion
+- Typing indicators
+- Push notifications
+- End-to-end encryption (it is **not** implemented, and Jibonge does not claim to provide it)
 
 ## Tech stack
 
-| Area     | Tool                                                   |
-| -------- | ------------------------------------------------------ |
-| App      | React Native, Expo, Expo Router (typed routes)         |
-| Styling  | NativeWind (Tailwind CSS v4), Nunito font              |
-| Backend  | Supabase: Auth, Postgres, Row Level Security, Realtime |
-| Builds   | EAS Build (Android APK)                                |
-| Language | TypeScript                                             |
+| Area | Tool |
+| --- | --- |
+| App | React Native, Expo, Expo Router (typed routes) |
+| Language | TypeScript |
+| Styling | NativeWind (Tailwind CSS v4), Nunito |
+| Backend | Supabase Auth, Postgres, Row Level Security and Realtime |
+| Builds | EAS Build (Android APK) |
 
 ## Getting started
 
@@ -48,7 +64,7 @@ Jibonge is a small, complete messaging product: sign up, find a person, and chat
 
 - Node.js and npm
 - A Supabase project
-- A phone with the Expo Go app, or an emulator
+- A phone with Expo Go, or an emulator
 
 ### 2. Install
 
@@ -60,122 +76,174 @@ npm install
 
 ### 3. Environment variables
 
-Create a `.env` file in the project root (it is git-ignored) with your Supabase project URL and publishable key:
+Create a .env file in the project root (it is git-ignored) with your Supabase project URL and publishable key:
 
-```
+```env
 EXPO_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
 EXPO_PUBLIC_SUPABASE_ANON_KEY=your-publishable-key
 ```
 
-Use the publishable (anon) key only. Never put a secret or service-role key in the app.
+Use the Supabase publishable (anon) key only. Never put a secret or service-role key in the app, EAS environment or repository.
 
 ### 4. Set up Supabase
 
-1. In **Authentication → Providers**, enable Email. For local development, turn **Confirm email** off.
-2. In the SQL editor, run the files in `supabase/` in this order:
-   1. `01_profiles.sql` creates the `profiles` table, its policies, the signup trigger and the username check
-   2. `02_messaging.sql` creates `conversations` and `messages`, their policies, grants, trigger and the create-or-get function
-   3. `03_realtime_and_read.sql` adds `messages` to the Realtime publication (safe to re-run) and creates `mark_conversation_read`
-   4. `04_get_inbox.sql` creates `get_inbox`
+In **Authentication → Providers**, enable Email. For local development, email confirmation can be disabled in the Supabase dashboard if you want to sign in immediately after registration.
 
-### 5. Run
+Run the SQL files in this order in the Supabase SQL editor:
+
+1. `supabase/01_profiles.sql` — creates the profiles table, profile policies and sign-up trigger.
+2. `supabase/tests/02_messaging.sql` — creates the conversations and messages tables, RLS policies, grants, last-message trigger and get_or_create_conversation function. Despite its location under tests/, this is the messaging schema setup script; run it once during database setup.
+3. `supabase/03_realtime_and_read.sql` — enables Realtime for messages and creates mark_conversation_read.
+4. `supabase/04_get_inbox.sql` — creates the get_inbox function used by the Chats screen.
+5. `supabase/05_profile_grants.sql` — restricts profile updates to the permitted columns.
+6. `supabase/06_profile_constraints.sql` — adds profile field and avatar-colour constraints.
+
+Review each SQL file before running it. The scripts in supabase/tests/ that are labelled as tests are separate from the schema setup script above.
+
+### 5. Run the app
 
 ```bash
 npx expo start -c
 ```
 
-Scan the QR code with Expo Go. The `-c` flag clears the cache, which matters after adding routes.
+Scan the QR code with Expo Go. The -c flag clears the Metro cache, which can help after adding or changing routes.
 
-If the app does not change after an edit, reload it (shake the phone and choose Reload, or press `r` in the terminal) before debugging.
+If the app does not appear to update after an edit, reload it before investigating further (shake the phone and choose Reload, or press r in the terminal).
 
 ## Building an installable Android app (EAS)
 
-The app is built in the cloud with EAS, so it runs without a laptop or Expo Go.
+The project is configured for cloud Android builds through EAS.
 
-1. Install and log in: `npm install -g eas-cli`, then `npx eas-cli login`
-2. The project is already linked (`app.json` holds the EAS project id and the Android package name) and `eas.json` has a `preview` profile that produces an installable `.apk`
-3. EAS builds on Expo's servers and cannot see your local `.env`, so give it the two public variables once, for the `preview` environment:
+1. Install and log in to EAS CLI:
+
+   ```bash
+   npm install -g eas-cli
+   npx eas-cli login
+   ```
+
+2. The Expo project is linked in app.json, and eas.json contains a preview profile configured to produce an installable APK.
+3. EAS cloud builds do not automatically use your local .env file. Add the two public Supabase variables to the EAS preview environment:
 
    ```bash
    npx eas-cli env:set --name EXPO_PUBLIC_SUPABASE_URL --value "https://your-project.supabase.co" --environment preview --visibility plaintext
    npx eas-cli env:set --name EXPO_PUBLIC_SUPABASE_ANON_KEY --value "your-publishable-key" --environment preview --visibility plaintext
    ```
 
-4. Build: `npx eas-cli build --platform android --profile preview`. On the first build, let EAS generate the Android keystore.
-5. Open the download link on an Android phone and install the file.
+4. Build the APK:
 
-Both variables are bundled into the app, so they are public by design. Never add the service-role key here.
+   ```bash
+   npx eas-cli build --platform android --profile preview
+   ```
+
+5. Open the EAS build link on an Android phone and install the APK.
+
+These two environment variables are bundled into the client app and are public by design. Never add the Supabase service-role key.
 
 ## Project structure
 
 ```
 src/
   app/
-    _layout.tsx        Root layout: fonts, session, route protection
-    (auth)/            log_in, sign_up
-    (tabs)/            index (Chats inbox), profile
-    new_chat.tsx       Search for a person and start a chat
-    chat/[id].tsx      The conversation screen
-  components/          Button, FormField, AuthLayout, Avatar, MessageBubble, InboxRow
+    _layout.tsx          Root layout: fonts, session and route protection
+    (auth)/              Log in and sign up screens
+    (tabs)/              Chats inbox and profile screens
+    new_chat.tsx         Search for a person and start a conversation
+    chat/[id].tsx        Conversation screen
+  components/            Shared UI: Button, FormField, Avatar,
+                         MessageBubble and InboxRow
   lib/
-    supabase.ts        Supabase client
-    format_time.ts     Inbox timestamps and same-minute check
-global.css             Tailwind theme tokens (colors, type scale, radii)
-eas.json               EAS build profiles
-supabase/              SQL for the database, and tests in supabase/tests/
+    supabase.ts          Supabase client
+    format_time.ts       Inbox timestamps and same-minute helper
+global.css               Tailwind theme tokens
+app.json                 Expo app configuration
+eas.json                 EAS build profiles
+supabase/
+  01_profiles.sql
+  03_realtime_and_read.sql
+  04_get_inbox.sql
+  05_profile_grants.sql
+  06_profile_constraints.sql
+  tests/
+    02_messaging.sql     Messaging schema setup (run once)
+    messaging_tests.sql  Earlier messaging/RLS test script
+    week2_tests.sql
+    week2_inbox_tests.sql
+    week3_tests.sql
 ```
 
 ## How it works
 
-**Auth and routing.** The root layout reads the saved session and uses `Stack.Protected`: signed-out users can only reach the auth screens, and signed-in users can only reach the app. Logging in or out redirects automatically, so no screen redirects by hand.
+### Authentication and routing
 
-**Data model.**
+The root layout reads the saved Supabase session and uses Expo Router's Stack.Protected to separate signed-out and signed-in routes. Logging in or out changes the session, and the route guard handles access.
 
-- `profiles`: one row per user (`id`, `username`, `display_name`, `bio`, `avatar_color`, `created_at`). A trigger creates it when an account is created.
-- `conversations`: one row per pair of users. The pair is stored in a fixed order (`user_a < user_b`) with a unique constraint, so the same two people can never have two conversations. It also holds `last_message_at` and a short preview.
-- `messages`: `conversation_id`, `sender_id`, `body`, `created_at` and a nullable `read_at` (null means unread).
+### Data model
 
-**Real-time.** Supabase Realtime publishes changes to `messages`, and row-level security still decides who receives each event. The open chat subscribes to new messages for its conversation, and the inbox subscribes to message changes while it is on screen. Realtime does not replay what was missed, so both screens refetch when the subscription connects and when the app returns to the foreground. Incoming rows are merged with what is on screen by message id, so a sender's own message, a refetch and a live event never produce duplicates. The inbox collapses a burst of events into a single refetch.
+- profiles: one row per user, including id, username, display_name, bio, avatar_color and created_at. A database trigger creates the profile when an account is created.
+- conversations: one row per pair of users. The pair is stored in canonical order (user_a < user_b) and protected by a unique constraint, preventing duplicate conversations. It also stores the latest message time and preview.
+- messages: stores conversation_id, sender_id, body, created_at and nullable read_at. A null read_at means the message has not been marked as read.
 
-**Inbox.** `get_inbox()` returns every conversation for the signed-in user in one query: the other person's details, the preview, the timestamp and the unread count. It runs with the caller's own permissions, so row-level security applies, and conversations with no messages are hidden.
+### Real-time messaging
 
-**Read state.** `mark_conversation_read(conversation_id)` is the only way `read_at` is ever set. It identifies the caller from their session, refuses people who are not in the conversation, and only touches messages the caller did not send. The app calls it when a chat opens and when a message arrives while the chat is open, and only while the app is in the foreground.
+Supabase Realtime publishes message changes. The open chat subscribes to changes for its conversation, while the inbox listens for message changes and refreshes its data.
 
-**Security (Row Level Security).**
+Realtime does not replay events missed while disconnected. The app therefore fetches recent data again when a subscription reconnects and when the app returns to the foreground. Incoming and fetched chat rows are merged by message ID to avoid duplicates.
 
-- Only the two participants can read a conversation or its messages.
-- You can only send a message as yourself, inside your own conversations.
-- Messages cannot be edited or deleted from the client.
-- Clients can only supply `id`, `conversation_id`, `sender_id` and `body` when sending, so timestamps and `read_at` cannot be faked.
-- Conversations are created only through the `get_or_create_conversation` function, which is safe against double taps and races.
-- The functions that run with elevated rights (`mark_conversation_read`, `get_or_create_conversation`) take identity from the session, never from a parameter.
+### Sending and retrying
 
-**Design decisions worth knowing.**
+Messages appear optimistically before the database request finishes. A failed message remains visible with a retry action. The client generates the message ID before sending and reuses that same ID when retrying. If the first request reached the database but its response was lost, the client checks for the existing row rather than creating a duplicate.
 
-- Message ids are generated on the device, so a failed send can be retried without creating a duplicate.
-- The chat list is inverted (newest first), which keeps the latest message at the bottom and prepares for loading older messages in pages.
-- A trigger keeps `last_message_at` and a short preview on each conversation for the inbox.
-- A timestamp shows under the last bubble of each run of messages from the same sender within the same minute.
+Failed/sending state is held locally in memory; it is not a durable offline outbox.
+
+### Pagination
+
+The chat initially loads the newest 50 saved messages. Older messages are fetched in pages of 50 using a (created_at, id) cursor. The exact timestamp string returned by the server is retained for the cursor so messages sharing a timestamp are not skipped. Local sending/failed messages are not used as pagination cursors.
+
+### Read state and Seen
+
+The mark_conversation_read(conversation_id) database function identifies the caller from their session and only marks messages sent by the other participant. The app calls it when a conversation opens and when a new incoming message arrives while that conversation is visible and the app is active.
+
+For the sender, the chat displays **Seen** on their newest saved message once its read_at value is set. Sending and failed messages are not treated as read receipts.
+
+### Inbox
+
+The get_inbox() function returns the signed-in user's conversations, the other participant's details, latest-message preview, timestamp and unread count. The inbox refreshes on Realtime events and when the app returns to the foreground.
+
+### Security (Row Level Security)
+
+- Only conversation participants can read that conversation and its messages.
+- A user can only send messages as themselves and inside conversations they belong to.
+- Clients cannot edit or delete messages.
+- Clients cannot supply message created_at or read_at values when inserting messages.
+- Conversations are created through get_or_create_conversation, not direct client inserts.
+- Profile updates are restricted to the user's own permitted profile fields.
+- Elevated database functions derive the caller's identity from the authenticated session, not a user ID supplied by the client.
+- The Supabase service-role key must never be included in the mobile app.
 
 ## Testing
 
-Run the SQL tests in the Supabase SQL editor. The newer scripts look users up by username and end in a rollback, so they leave no data behind.
+SQL test scripts are available under supabase/tests/. Run them in the Supabase SQL editor using dedicated test accounts, and check the final result printed by each script. The scripts that begin a transaction and finish with ROLLBACK are designed to undo their test data changes.
 
-- `supabase/tests/week2_tests.sql`: 9 checks on `mark_conversation_read` (recipient only, never your own messages, strangers and signed-out users refused, `read_at` set once and never overwritten, message data untouched). Prints `ALL 9 TESTS PASSED`.
-- `supabase/tests/week2_inbox_tests.sql`: 7 checks on `get_inbox` (own conversations only, empty chats hidden, unread counts, newest-first order, signed-out users blocked). Prints `ALL 7 INBOX TESTS PASSED`.
+- week2_tests.sql: 9 checks for mark_conversation_read, including participant access, signed-out access, unread counts and preserving existing read timestamps. Expected final result: ALL 9 TESTS PASSED.
+- week2_inbox_tests.sql: 7 checks for get_inbox, including participant visibility, unread counts, ordering and signed-out access. Expected final result: ALL 7 INBOX TESTS PASSED.
+- week3_tests.sql: 16 checks covering profile update permissions and constraints, sign-up trigger configuration, and conversation creation. Expected final result: ALL 16 TESTS PASSED.
+- messaging_tests.sql: an earlier messaging/RLS test script. It contains hard-coded test user IDs and destructive setup for conversations between those users. Review and adapt it carefully; do not run it against real user conversations.
 
-These expect three test accounts with the usernames `owen_mwah`, `amara15` and `kimaniii`. Change the usernames at the top of each script if yours differ.
+The current test scripts expect accounts with usernames owen_mwah, amara15 and kimaniii where specified. Check the setup section of each script and change the usernames only if your dedicated test accounts differ.
 
-- `supabase/tests/messaging_tests.sql`: 41 checks on the Week 1 rules. It impersonates two users and a stranger and tries to break each rule: reading other people's chats, spoofing a sender, editing or deleting messages, faking timestamps, invalid message bodies, duplicate conversations and the trigger's ordering. It still has the old test users' ids written into it and deletes any conversation between them, so update the ids to your own test accounts and do not run it against real conversations.
-
-## Demo
-
-Demo accounts and a build link will be added in the final week.
+The presence of test scripts in the repository does not by itself mean they have been run successfully against the current Supabase project. Record the actual results when validating a release.
 
 ## Known limitations
 
-- A message that saves but whose confirmation is lost can be sent twice on retry. Retry handling is planned.
-- Only the 50 newest messages of a chat are loaded; pagination is planned.
-- There is no online presence indicator yet.
-- Expo Go loses its connection to the dev server in airplane mode, so reconnection is tested by backgrounding the app instead.
-- Tested on Android through Expo Go; iOS has not been tested. The browser build is used only as a second test client.
+- Failed and sending messages are stored in local component state, not a persistent offline queue. They may not survive closing or restarting the app.
+- Online presence is not implemented.
+- There is no total unread badge on the Chats tab.
+- Push notifications are not implemented.
+- Media and file sharing, group chats, calls, stories, typing indicators, and message editing/deletion are outside the project scope.
+- End-to-end encryption is not implemented.
+- iOS and real-world multi-device behaviour should be tested before describing the app as fully validated across platforms.
+- Expo Go's connection to the development server is not a reliable way to test airplane-mode behaviour; use a suitable standalone or development build for offline/reconnection testing.
+
+## Demo
+
+Demo accounts and a current APK download link will be added after the final validation pass.
