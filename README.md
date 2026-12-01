@@ -230,37 +230,79 @@ Display names are trimmed and must contain between 1 and 40 characters. Bios are
 
 ## Testing
 
-Jibonge has SQL test scripts covering database permissions, conversation access, messaging rules, read receipts, inbox behaviour and profile constraints.
+Jibonge has four SQL test scripts in `supabase/tests/`. Together they run 73 checks on the database rules: conversation access, messaging permissions and validation, read receipts, the inbox, and profile permissions and constraints.
 
-Run SQL tests manually in **Supabase Dashboard → SQL Editor**. Run each rollback-based script as one complete execution; do not run selected statements from the middle of a script.
+They are run by hand in **Supabase Dashboard → SQL Editor**. Each script runs inside a transaction and ends with `ROLLBACK`, so it leaves no data behind.
 
-**Available SQL test scripts**
+The React Native app has no automated UI tests. Its behaviour is verified by manual two-account journey testing, and the SQL scripts do not replace that. They prove the database rules, not the screens.
 
-- `supabase/tests/week2_tests.sql` — 9 checks on `mark_conversation_read`, including recipient-only access, preventing users from marking their own messages as read, rejecting strangers and signed-out users, and ensuring `read_at` is not overwritten.
-- `supabase/tests/week2_inbox_tests.sql` — 7 checks on `get_inbox`, including conversation access, hidden empty chats, unread counts and newest-first ordering.
-- `supabase/tests/week3_tests.sql` — 16 checks covering profile update permissions, profile constraints and conversation creation.
-- `supabase/tests/messaging_tests.sql` — 41 checks covering conversation creation and access, messaging permissions, message validation, identity protection and message ordering.
+### One-time setup: three test accounts
 
-**Test account requirements**
-
-The Week 2 and Week 3 scripts use accounts named `owen_mwah`, `amara15` and `kimaniii` (the Week 3 tests use `owen_mwah` and `amara15`).
-
-The messaging test script uses three dedicated accounts:
+First run the setup scripts `01` to `06` (see Getting started). Then create **three dedicated test accounts** by signing up in the app (or in Supabase Auth) with exactly these usernames:
 
 - `msg_test_a`
 - `msg_test_b`
 - `msg_test_c`
+  Use any unused email addresses and any password (for example `msg_test_a@example.com`; Confirm email must be off).
 
-It checks that these accounts exist, have distinct user IDs and have no existing conversations before running. Test-created rows are contained in a transaction that ends with `ROLLBACK`, so they are not intended to remain in the database.
+Two rules for these accounts:
 
-**Test results**
+- **Never chat with them.** Every script refuses to run if these accounts already have a conversation, and stops with a `SETUP FAIL` message. This also guarantees the tests can never touch real or demo data.
+- **They are not the demo accounts.** Keep demo accounts separate.
 
-- Week 3 profile tests: 16 of 16 checks passed.
-- Messaging test suite: 41 of 41 checks passed.
+### Run order
 
-These results validate the database rules covered by those scripts. They do not replace testing the complete React Native experience, including two-account messaging, actual Realtime delivery, pagination and retry behaviour.
+Run each file as **one complete execution**. Do not select and run part of a script. The scripts do not depend on each other, but this is the order used for the results below.
 
-**Important:** `week2_inbox_tests.sql` resets message and conversation-preview data for its named test accounts before creating fixtures. Do not run it against accounts containing messages or other data you want to keep. Use disposable test accounts and inspect the script before running it.
+| Order | File                    | Checks | What the last result should show                                        |
+| ----- | ----------------------- | ------ | ----------------------------------------------------------------------- |
+| 1     | `messaging_tests.sql`   | 41     | One row: `total_tests` 41, `failed_tests` 0, `summary` ALL TESTS PASSED |
+| 2     | `week2_tests.sql`       | 9      | `ALL 9 TESTS PASSED`                                                    |
+| 3     | `week2_inbox_tests.sql` | 7      | `ALL 7 INBOX TESTS PASSED`                                              |
+| 4     | `week3_tests.sql`       | 16     | `ALL 16 TESTS PASSED`                                                   |
+
+Covered by each file:
+
+- `messaging_tests.sql`: conversation creation and access, messaging permissions, message validation, identity protection, message ordering and the conversation preview.
+- `week2_tests.sql`: `mark_conversation_read`, including recipient-only access, refusing strangers and signed-out users, and never overwriting `read_at`.
+- `week2_inbox_tests.sql`: `get_inbox`, including who can see which conversation, hidden empty chats, unread counts and newest-first ordering.
+- `week3_tests.sql`: which profile fields can be edited, profile constraints, and rejecting signed-out and self-chat requests.
+
+### If a test fails
+
+- `week2_tests.sql`, `week2_inbox_tests.sql` and `week3_tests.sql` stop with an error that names the failed check (for example `T5 FAIL: ...`). The final "ALL ... PASSED" line only appears when every check passed.
+- `messaging_tests.sql` finishes and reports `failed_tests` above 0 with the summary `FAIL`. Its per-check table lists failures first.
+- If a script stops partway, run `ROLLBACK;` on its own before trying again.
+
+### Check that nothing is left behind
+
+Run this before and after a full test run. The two results must be identical:
+
+```sql
+select (select count(*) from public.profiles)      as profiles,
+       (select count(*) from public.conversations) as conversations,
+       (select count(*) from public.messages)      as messages;
+```
+
+### Check that a test can fail
+
+To see the suite catch a real security regression, paste `messaging_tests.sql` into the SQL Editor as a scratch copy (do not save it) and add this line right after the first `do $$ ... $$;` block, before the tests:
+
+```sql
+grant delete on public.messages to authenticated;
+```
+
+Run it. Exactly one check fails ("Cannot delete a message") and the summary says `FAIL`. The extra grant is undone by the script's `ROLLBACK`. Confirm with:
+
+```sql
+select has_table_privilege('authenticated', 'public.messages', 'DELETE');
+```
+
+It must return `false`.
+
+### Results
+
+All 73 checks pass: 41 + 9 + 7 + 16.
 
 ## Demo
 
