@@ -23,6 +23,8 @@ npx expo install --fix      # fix incompatible package versions
 
 Run lint and typecheck before declaring any task done.
 
+In Windows PowerShell, `npx.ps1` is blocked by the script policy. Use `npx.cmd` there (for example `npx.cmd tsc --noEmit`).
+
 ## Navigation & Routing
 
 - Use **Expo Router** for all navigation. Routes live in `src/app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `src/app/`.
@@ -42,9 +44,9 @@ Docs: https://docs.expo.dev/eas/index.md
 
 ## Jibonge: project context
 
-Jibonge is a mobile-only, one-to-one messaging app: React Native + Expo Router (typed routes), NativeWind on Tailwind v4, TypeScript, Supabase (Auth, Postgres, RLS, Realtime). It is an 8-week MVP. The goal is a small, coherent app that works end to end.
+Jibonge is a mobile-only, one-to-one messaging app: React Native + Expo Router (typed routes), NativeWind on Tailwind v4, TypeScript, Supabase (Auth, Postgres, RLS, Realtime). It is a small MVP whose goal is a coherent app that works end to end. It is now in its final week (Week 4: prove, polish, hand over).
 
-Not building: group chats, calls, media, message edit/delete, typing indicators, push notifications, presence/online dot, avatar colour swatches (stretch). End-to-end encryption is not implemented. Never claim it in code, copy or docs.
+Not building: group chats, calls, media, message edit/delete, typing indicators, push notifications, presence/online dot, avatar colour swatches (cut). End-to-end encryption is not implemented. Never claim it in code, copy or docs.
 
 ## Jibonge: how to work with me
 
@@ -57,7 +59,6 @@ Not building: group chats, calls, media, message edit/delete, typing indicators,
 - No unrelated changes. If you notice something else worth fixing, say so and leave it.
 - Do not change layouts, colours or tokens unless I ask. The design comes from Figma.
 - If a skill conflicts with these rules, these rules win.
-- Before calling a task done: run `npx expo lint` and `npx tsc --noEmit`, then give me a test plan with the expected result of each step.
 
 ## Jibonge: code conventions
 
@@ -67,15 +68,16 @@ Not building: group chats, calls, media, message edit/delete, typing indicators,
 - No manual auth redirects: the root layout uses `Stack.Protected`. A new signed-in screen must be registered inside the `session` guard.
 - Typed routes: navigate with `{ pathname: "/chat/[id]", params: { id } }`. After adding routes, restart with `npx expo start -c`.
 - NativeWind: keep `active:` classes always present on a Pressable, and toggle only other classes.
-- Windows cmd: use `npx eas-cli` (no global `eas`). Quote paths with brackets or parentheses in git, for example `"src/app/chat/[id].tsx"`.
+- Windows: use `npx eas-cli` (no global `eas`). Quote paths with brackets or parentheses in git, for example `"src/app/chat/[id].tsx"`.
 
 ## Jibonge: database facts
 
 - Tables: `profiles`, `conversations` (canonical pair order `user_a < user_b`), `messages` (`read_at` null means unread).
 - Clients cannot set `created_at` or `read_at`, cannot create conversations directly, and cannot edit or delete messages. They use `get_or_create_conversation`, `mark_conversation_read` and `get_inbox`.
 - Profile updates are limited to `display_name`, `bio` and `avatar_color`. Never send `username`, `id` or `created_at`. `avatar_color` is NOT NULL with default `coral`. `display_name` is 1 to 40 characters and not blank. `bio` is at most 160 characters.
+- Avatar colour: every avatar is coloured from a hash of the user's id in `src/components/avatar.tsx` (shared `Avatar`, `seed` = the user's id), including the own-profile screen. The `avatar_color` column is NOT used by the app: every profile holds the default `coral` and the colour picker was cut. Do not wire `avatar_color` into any UI. An earlier attempt to do so would have made every avatar the same colour.
 - Realtime is enabled on `messages` only.
-- Test accounts: `owen_mwah`, `amara15`, `kimaniii`.
+- SQL tests use ONLY the dedicated accounts `msg_test_a`, `msg_test_b` and `msg_test_c`, which must have no conversations. Never use personal or demo accounts in tests. The test files are in `supabase/tests/` and each ends in ROLLBACK.
 - Env vars: `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`. The service-role key must never be in the app, EAS or the repo.
 
 ## Jibonge: chat rules that must not break
@@ -86,3 +88,23 @@ Not building: group chats, calls, media, message edit/delete, typing indicators,
 - Realtime UPDATE events (read receipts) only change rows already on screen. They never add rows.
 - Every Realtime subscription uses a unique channel name.
 - Failed messages live in memory only.
+
+## Week 4 rules (final week: prove, polish, hand over)
+
+Scope
+
+- No new features. Fix bugs, polish, test, document. New ideas go in the README's "future work".
+- Protect the core: send, store, real-time receive, inbox, read/unread, error states. Rerun the core journey after any fix.
+- No new dependencies. No schema changes without my approval. No refactors.
+- Code freezes at the end of Day 4. After that: docs, demo data and the final build only.
+
+Process
+
+- Investigate first. Report root cause and a plan. Do not edit until I approve in chat; a default form option is not approval.
+- Every plan states: what the user will SEE after the change, which data it depends on (query it, don't assume), and which files it touches.
+- Before calling a task done: run `npx.cmd tsc --noEmit`, `npx.cmd expo lint` and `git diff --check`, and paste the output. Types and lint don't prove the behaviour is right, so give me a manual test plan with the expected result of each step.
+- One change per commit. Do not commit or push unless I ask.
+
+Secrets
+
+- Never open, print, quote or commit .env or any key. Variable names only.
