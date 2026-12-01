@@ -1,6 +1,7 @@
 // src/app/(tabs)/profile.tsx  (view mode + working Log out)
 // Log out relies on Stack.Protected in the root layout to send the user to Log in.
 
+import Avatar from "@/components/avatar";
 import Button from "@/components/button";
 import FormField from "@/components/form_field";
 import { supabase } from "@/lib/supabase";
@@ -31,14 +32,6 @@ type Profile = {
 };
 
 type ProfileChanges = Partial<Pick<Profile, "display_name" | "bio">>;
-
-const getInitials = (name: string) => {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  const first = parts[0][0];
-  const last = parts.length > 1 ? parts[parts.length - 1][0] : "";
-  return (first + last).toUpperCase();
-};
 
 const formatJoined = (iso?: string) => {
   if (!iso) return "";
@@ -187,8 +180,7 @@ const ProfileScreen = () => {
   }
 
   const hasChanges = Object.keys(changes).length > 0;
-  const canSave =
-    displayNameIsValid && bioIsValid && hasChanges && !saving;
+  const canSave = displayNameIsValid && bioIsValid && hasChanges && !saving;
 
   const saveProfile = async () => {
     if (!profile || !user || !canSave) return;
@@ -409,10 +401,8 @@ const ProfileScreen = () => {
       style={{ paddingTop: insets.top }}
     >
       <View className="items-center pb-6 pt-8">
-        <View className="mb-4 h-24 w-24 items-center justify-center rounded-full bg-avatar-peach">
-          <Text className="font-nunito-bold text-title text-ink">
-            {getInitials(name)}
-          </Text>
+        <View className="mb-4">
+          <Avatar name={name} seed={profile.id} size={96} />
         </View>
         <Text className="font-nunito-bold text-heading text-ink">{name}</Text>
         <Text className="mt-0.5 font-nunito-regular text-body text-ink-muted">
