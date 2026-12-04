@@ -1,14 +1,47 @@
 begin;
 
--- Setup check: fail clearly if a test account is missing
+-- Refuse to use missing, overlapping, or already-used test accounts.
 do $$
-declare u text;
+declare
+  v_a uuid;
+  v_b uuid;
+  v_c uuid;
+  v_count integer;
 begin
-  foreach u in array array['owen_mwah', 'amara15', 'kimaniii'] loop
-    if not exists (select 1 from public.profiles where username = u) then
-      raise exception 'SETUP FAIL: test account % not found', u;
-    end if;
-  end loop;
+  if current_user <> 'postgres' then
+    raise exception 'SETUP FAIL: run this script in the Supabase SQL Editor as postgres. The transaction is aborted; run ROLLBACK before rerunning.';
+  end if;
+
+  select count(*) into v_count from public.profiles where username = 'msg_test_a';
+  if v_count <> 1 then
+    raise exception 'SETUP FAIL: expected exactly one profile named msg_test_a.';
+  end if;
+  select id into v_a from public.profiles where username = 'msg_test_a';
+
+  select count(*) into v_count from public.profiles where username = 'msg_test_b';
+  if v_count <> 1 then
+    raise exception 'SETUP FAIL: expected exactly one profile named msg_test_b.';
+  end if;
+  select id into v_b from public.profiles where username = 'msg_test_b';
+
+  select count(*) into v_count from public.profiles where username = 'msg_test_c';
+  if v_count <> 1 then
+    raise exception 'SETUP FAIL: expected exactly one profile named msg_test_c.';
+  end if;
+  select id into v_c from public.profiles where username = 'msg_test_c';
+
+  if v_a = v_b or v_a = v_c or v_b = v_c then
+    raise exception 'SETUP FAIL: messaging test accounts must be distinct.';
+  end if;
+
+  if exists (
+    select 1
+      from public.conversations
+     where user_a in (v_a, v_b, v_c)
+        or user_b in (v_a, v_b, v_c)
+  ) then
+    raise exception 'SETUP FAIL: messaging test accounts must not have existing conversations.';
+  end if;
 end $$;
 
 -- Helper: act as a given user (or as signed-in-but-no-identity if null)
@@ -23,13 +56,13 @@ begin
 end $$;
 
 -- Setup (as postgres): look up users, create a conversation, seed messages
-select set_config('t.owen',  (select id::text from public.profiles where username = 'owen_mwah'), true);
-select set_config('t.amara', (select id::text from public.profiles where username = 'amara15'),  true);
-select set_config('t.kim',   (select id::text from public.profiles where username = 'kimaniii'),  true);
+select set_config('t.a', (select id::text from public.profiles where username = 'msg_test_a'), true);
+select set_config('t.b', (select id::text from public.profiles where username = 'msg_test_b'), true);
+select set_config('t.c', (select id::text from public.profiles where username = 'msg_test_c'), true);
 
-select pg_temp.act_as(current_setting('t.owen')::uuid);
+select pg_temp.act_as(current_setting('t.a')::uuid);
 select set_config('t.conv',
-  public.get_or_create_conversation(current_setting('t.amara')::uuid)::text, true);
+  public.get_or_create_conversation(current_setting('t.b')::uuid)::text, true);
 reset role;
 
 -- The conversation may already hold real messages. Mark them read inside this
@@ -40,10 +73,10 @@ update public.messages
    and read_at is null;
 
 insert into public.messages (id, conversation_id, sender_id, body, created_at) values
-  (gen_random_uuid(), current_setting('t.conv')::uuid, current_setting('t.owen')::uuid,  'o1', now() - interval '3 min'),
-  (gen_random_uuid(), current_setting('t.conv')::uuid, current_setting('t.owen')::uuid,  'o2', now() - interval '2 min'),
-  (gen_random_uuid(), current_setting('t.conv')::uuid, current_setting('t.owen')::uuid,  'o3', now() - interval '1 min'),
-  (gen_random_uuid(), current_setting('t.conv')::uuid, current_setting('t.amara')::uuid, 'a1', now());
+  (gen_random_uuid(), current_setting('t.conv')::uuid, current_setting('t.a')::uuid, 'o1', now() - interval '3 min'),
+  (gen_random_uuid(), current_setting('t.conv')::uuid, current_setting('t.a')::uuid, 'o2', now() - interval '2 min'),
+  (gen_random_uuid(), current_setting('t.conv')::uuid, current_setting('t.a')::uuid, 'o3', now() - interval '1 min'),
+  (gen_random_uuid(), current_setting('t.conv')::uuid, current_setting('t.b')::uuid, 'a1', now());
 
 select set_config('t.fingerprint',
   (select md5(string_agg(id::text || body || created_at::text, '|' order by id))
@@ -53,12 +86,12 @@ select set_config('t.fingerprint',
 do $$
 declare n int; own_unread int;
 begin
-  perform pg_temp.act_as(current_setting('t.owen')::uuid);
+  perform pg_temp.act_as(current_setting('t.a')::uuid);
   n := public.mark_conversation_read(current_setting('t.conv')::uuid);
   reset role;
   select count(*) into own_unread from public.messages
    where conversation_id = current_setting('t.conv')::uuid
-     and sender_id = current_setting('t.owen')::uuid and read_at is null;
+     and sender_id = current_setting('t.a')::uuid and read_at is null;
   if n <> 1 then raise exception 'T1 FAIL: expected 1, got %', n; end if;
   if own_unread <> 3 then raise exception 'T1 FAIL: sender own messages were changed (% unread)', own_unread; end if;
   raise notice 'T1 PASS';
@@ -68,14 +101,14 @@ end $$;
 do $$
 declare n int; still_unread int;
 begin
-  perform pg_temp.act_as(current_setting('t.amara')::uuid);
+  perform pg_temp.act_as(current_setting('t.b')::uuid);
   n := public.mark_conversation_read(current_setting('t.conv')::uuid);
   reset role;
   select count(*) into still_unread from public.messages
    where conversation_id = current_setting('t.conv')::uuid
-     and sender_id = current_setting('t.owen')::uuid and read_at is null;
+     and sender_id = current_setting('t.a')::uuid and read_at is null;
   if n <> 3 then raise exception 'T2 FAIL: expected 3, got %', n; end if;
-  if still_unread <> 0 then raise exception 'T2 FAIL: % of owen''s messages still unread', still_unread; end if;
+  if still_unread <> 0 then raise exception 'T2 FAIL: % of account A messages still unread', still_unread; end if;
   raise notice 'T2 PASS';
 end $$;
 
@@ -83,7 +116,7 @@ end $$;
 do $$
 declare n int;
 begin
-  perform pg_temp.act_as(current_setting('t.amara')::uuid);
+  perform pg_temp.act_as(current_setting('t.b')::uuid);
   n := public.mark_conversation_read(current_setting('t.conv')::uuid);
   reset role;
   if n <> 0 then raise exception 'T3 FAIL: expected 0, got %', n; end if;
@@ -100,7 +133,7 @@ declare
 begin
   update public.messages set read_at = old_ts
    where conversation_id = current_setting('t.conv')::uuid and body = 'o1';
-  perform pg_temp.act_as(current_setting('t.amara')::uuid);
+  perform pg_temp.act_as(current_setting('t.b')::uuid);
   n := public.mark_conversation_read(current_setting('t.conv')::uuid);
   reset role;
   select read_at into after_ts from public.messages
@@ -113,7 +146,7 @@ end $$;
 -- T5: a non-participant gets an error
 do $$
 begin
-  perform pg_temp.act_as(current_setting('t.kim')::uuid);
+  perform pg_temp.act_as(current_setting('t.c')::uuid);
   begin
     perform public.mark_conversation_read(current_setting('t.conv')::uuid);
     reset role;
@@ -127,7 +160,7 @@ end $$;
 -- T6: an unknown conversation id gives the same error
 do $$
 begin
-  perform pg_temp.act_as(current_setting('t.owen')::uuid);
+  perform pg_temp.act_as(current_setting('t.a')::uuid);
   begin
     perform public.mark_conversation_read(gen_random_uuid());
     reset role;
