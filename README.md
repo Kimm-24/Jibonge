@@ -346,7 +346,7 @@ This follows two people, Sam and Amara, using Jibonge. You need two phones with 
 
 1. On phone 1, log in as `sam_demo` (`sam_demo@example.com`). The inbox shows one conversation with Amara.
 2. On phone 2, log in as `amara_demo` (`amara_demo@example.com`).
-3. The shared chat already holds two starter messages: Sam's "Hey! Are you free later?" and Amara's reply "Yeah, what's up? 😊". Open it on both phones.
+3. The shared chat already holds two starter messages: Sam asks whether Amara is free later, and Amara replies "Yeah, what's up? 😊". Open it on both phones.
 4. Keep the chat open on phone 2. On phone 1, send a new message. It appears on phone 2 without any refresh.
 5. On phone 1, your message now shows **Seen**, because phone 2 has the chat open. Reply from phone 2 and watch it arrive on phone 1.
 6. Leave a chat and look at the inbox: the preview and time update, and a bold row with a badge means unread messages.
