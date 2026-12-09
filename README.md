@@ -54,24 +54,26 @@ Jibonge is a small, complete messaging product: sign up, find a person, and chat
 
 The easiest way to see Jibonge is to install the Android build and log in with the demo accounts.
 
-- **Android app (APK):** [APK LINK]
+- **Android app (APK):** https://github.com/Kimm-24/Jibonge/releases/download/week4-code-freeze/jibonge-1.0.0-a1a36dd.apk (all releases: https://github.com/Kimm-24/Jibonge/releases)
 - **Built from:** commit `a1a36dd` (tag `week4-code-freeze`). Commits after that change only the README and the SQL test scripts, not the app.
 
 ### Install on Android
 
-1. Open the link above in your phone's browser and download the file.
-2. If Android says your browser is not allowed to install apps, allow it for this install ("install unknown apps"). You can switch that permission off again afterwards.
-3. If Google Play Protect warns that the app is unrecognised, choose **Install anyway**. The app is not published on the Play Store.
-4. Open **Jibonge**.
+1. Open the link above in your phone's browser. The file downloads.
+2. Your browser will probably warn "File might be harmful", because the app is not from the Play Store. Choose **Download anyway**.
+3. Open the downloaded file. If Android says your browser is not allowed to install apps, allow it ("install unknown apps"); you can switch that off afterwards. Some phones run a security scan first, and if Google Play Protect warns about an unrecognised app, choose **Install anyway**.
+4. When Android asks "Do you want to install this app?", tap **Install**, then **Open**.
+
+The exact screens depend on your phone's make.
 
 ### Demo accounts
 
 Log in with the **email** and password, not the username.
 
-| Username     | Email                    | Password          |
-| ------------ | ------------------------ | ----------------- |
-| `sam_demo`   | `sam_demo@example.com`   | `<DEMO_PASSWORD>` |
-| `amara_demo` | `amara_demo@example.com` | `<DEMO_PASSWORD>` |
+| Username     | Email                    | Password    |
+| ------------ | ------------------------ | ----------- |
+| `sam_demo`   | `sam_demo@example.com`   | `123mpaka8` |
+| `amara_demo` | `amara_demo@example.com` | `123mpaka8` |
 
 These accounts exist only for demonstration. They share one short conversation. Follow the [Demo walkthrough](#demo-walkthrough) to see real-time messaging between them.
 
@@ -160,6 +162,8 @@ The project is linked to the author's Expo account. To build it under your own a
    On the first build, let EAS generate the Android keystore. If it offers to also create an emulator build, answer `n`.
 
 5. Open the download link on an Android phone and install the file.
+
+Expo keeps build download links for 14 days on the free tier. That is why the APK in [Try it](#try-it) is also attached to a GitHub release, which does not expire.
 
 Both variables are bundled into the app, so they are public by design. Never add the service-role key here.
 
@@ -270,7 +274,7 @@ Use any unused email addresses (for example `msg_test_a@example.com`) and any pa
 
 Two rules for these accounts:
 
-- **Never chat with them.** Every script refuses to run if any of these accounts already has a conversation, and stops with a `SETUP FAIL` message. This guarantees the tests cannot touch real or demo data.
+- **Never chat with them.** Every script refuses to run if any test account it uses already has a conversation, and stops with a `SETUP FAIL` message. This guarantees the tests cannot touch real or demo data.
 - **They are not the demo accounts.** Keep the demo accounts separate.
 
 ### Run order
@@ -338,13 +342,13 @@ Both scripts were written for the author's own test accounts and name them direc
 
 ## Demo walkthrough
 
-This follows two people, Sam and Amara, using Jibonge. You need two phones with the app installed, or one phone and a second person's phone.
+This follows two people, Sam and Amara, using Jibonge. You need two phones with the app installed, or one phone and a second person's phone. With only one phone you can log out and in between the two accounts, but you will not see messages arrive live.
 
 1. On phone 1, log in as `sam_demo` (`sam_demo@example.com`). The inbox shows one conversation with Amara.
 2. On phone 2, log in as `amara_demo` (`amara_demo@example.com`).
 3. The shared chat already holds two starter messages: Sam's "Hey! Are you free later?" and Amara's reply "Yeah, what's up? 😊". Open it on both phones.
-4. On phone 1, send a new message. It appears on phone 2 without any refresh.
-5. On phone 2, reply. On phone 1, check that your last message now shows **Seen**.
+4. Keep the chat open on phone 2. On phone 1, send a new message. It appears on phone 2 without any refresh.
+5. On phone 1, your message now shows **Seen**, because phone 2 has the chat open. Reply from phone 2 and watch it arrive on phone 1.
 6. Leave a chat and look at the inbox: the preview and time update, and a bold row with a badge means unread messages.
 7. To see search, tap **+** on the Chats screen, type part of a username and open the chat.
 8. Open the Profile tab to see the account details, edit the display name or bio, and log out.
